@@ -99,6 +99,23 @@ class Settings:
         default_factory=lambda: os.getenv("HF_TOKEN") or None
     )
 
+    # ── Discovery Feeds & Caching ────────────────────────────────────────────
+    semantic_scholar_api_key: Optional[str] = field(
+        default_factory=lambda: os.getenv("SEMANTIC_SCHOLAR_API_KEY") or None
+    )
+    feed_cache_dir: str = field(
+        default_factory=lambda: os.getenv("FEED_CACHE_DIR", "data/feeds_cache")
+    )
+    research_feed_refresh_hours: float = field(
+        default_factory=lambda: float(os.getenv("RESEARCH_FEED_REFRESH_HOURS", "6"))
+    )
+    global_news_refresh_hours: float = field(
+        default_factory=lambda: float(os.getenv("GLOBAL_NEWS_REFRESH_HOURS", "2"))
+    )
+    india_ai_refresh_hours: float = field(
+        default_factory=lambda: float(os.getenv("INDIA_AI_REFRESH_HOURS", "4"))
+    )
+
     # ── App behaviour ────────────────────────────────────────────────────────
     log_level: str = field(
         default_factory=lambda: os.getenv("LOG_LEVEL", "INFO").upper()

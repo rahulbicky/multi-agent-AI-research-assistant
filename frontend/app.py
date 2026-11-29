@@ -13,6 +13,7 @@ Run (from the project root):
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -30,6 +31,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import streamlit as st
+import streamlit.components.v1 as components
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from core.config import settings
@@ -46,6 +48,8 @@ from core.memory import (
     search_user_threads,
     get_user_setting,
     set_user_setting,
+    save_message_feedback,
+    get_message_feedback,
     rewind_for_edit,
     save_doubt_meta,
     get_doubt_meta,
@@ -55,6 +59,22 @@ from core.memory import (
 )
 from core.doubt import answer_doubt
 from core.graph import chatbot
+from core.research_store import (
+    count_unread_notifications,
+    list_notifications,
+    log_activity,
+    mark_notifications_read,
+)
+from frontend.homepage import render_homepage
+from frontend.pages import (
+    render_ai_intelligence_hub_page,
+    render_india_ai_discovery_page,
+    render_research_history_page,
+    render_research_library_page,
+    render_research_workspace_page,
+)
+from frontend.theme import get_theme_css
+from tools.collector import ensure_background_scheduler_started
 from tools.tools import (
     ingest_document,
     ingest_pdf,
@@ -193,10 +213,13 @@ def _init_session():
 
     _uid = st.session_state["user_id"]
 
-    # Active theme: persisted in SQLite user_settings (default: dark)
+    # Start background feed scheduler once per process (non-blocking)
+    ensure_background_scheduler_started(poll_seconds=300)
+
+    # Active theme: persisted in SQLite user_settings (default: light matching purple/white homepage)
     if "theme" not in st.session_state:
-        saved_theme = get_user_setting(_uid, "theme", default="dark")
-        st.session_state["theme"] = saved_theme if saved_theme in ("dark", "light") else "dark"
+        saved_theme = get_user_setting(_uid, "theme", default="light")
+        st.session_state["theme"] = saved_theme if saved_theme in ("dark", "light") else "light"
 
     # Current conversation thread
     if "thread_id" not in st.session_state:
@@ -291,843 +314,31 @@ def _init_session():
         if _key not in st.session_state:
             st.session_state[_key] = None
 
+    if "_active_page" not in st.session_state:
+        st.session_state["_active_page"] = "chat" if st.session_state.get("message_history") else "home"
+    if "_show_home" not in st.session_state:
+        st.session_state["_show_home"] = (st.session_state["_active_page"] == "home")
+
 
 _init_session()
 
 user_id = st.session_state["user_id"]
 thread_id = st.session_state["thread_id"]
 composite_key = f"{user_id}:{thread_id}"
-current_theme = st.session_state.get("theme", "dark")
+current_theme = st.session_state.get("theme", "light")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Dynamic CSS (Dark / Light theme)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def get_theme_css(theme: str) -> str:
-    is_dark = (theme == "dark")
-
-    # ── Orange + Coral + Peach colour tokens ───────────────────────────────
-    # Primary palette (always orange/coral regardless of theme)
-    primary       = "#FF6B35"
-    primary_coral = "#FF8066"
-    accent        = "#FFAA70"
-    peach_light   = "#FFF0E6"
-
-    # Theme-dependent surfaces
-    if is_dark:
-        bg_main          = "#17131A"
-        bg_sidebar       = "linear-gradient(180deg, #1E1820 0%, #17131A 100%)"
-        bg_sidebar_solid = "#1E1820"
-        border_color     = "#2E2530"
-        text_main        = "#F5EEE8"
-        text_muted       = "#9E8E84"
-        card_bg          = "#221C26"
-        card_bg_alt      = "#251F29"
-        card_hover       = "#2A2030"
-        user_bubble      = "rgba(255,107,53,0.08)"
-        user_border      = "rgba(255,107,53,0.25)"
-        chat_input_bg    = "#221C26"
-        chat_input_border= "#3A2F38"
-        btn_text         = "#C8B8B0"
-        btn_action       = "#7A6870"
-        code_bg          = "#1A1420"
-        shadow_primary   = "rgba(255,107,53,0.30)"
-        shadow_card      = "rgba(0,0,0,0.35)"
-        scrollbar_thumb  = "#3D3040"
-        active_conv_bg   = "rgba(255,107,53,0.12)"
-        active_conv_border= "rgba(255,107,53,0.35)"
-    else:
-        bg_main          = "#FFF8F3"
-        bg_sidebar       = "linear-gradient(180deg, #FFFFFF 0%, #FFF5EE 100%)"
-        bg_sidebar_solid = "#FFFFFF"
-        border_color     = "#F0E0D6"
-        text_main        = "#24202A"
-        text_muted       = "#8A7570"
-        card_bg          = "#FFFFFF"
-        card_bg_alt      = "#FFF5EE"
-        card_hover       = "#FFF0E6"
-        user_bubble      = "#FFF0E6"
-        user_border      = "#FFCBA8"
-        chat_input_bg    = "#FFFFFF"
-        chat_input_border= "#F0D8C8"
-        btn_text         = "#5A4040"
-        btn_action       = "#9A8070"
-        code_bg          = "#FFF5EE"
-        shadow_primary   = "rgba(255,107,53,0.20)"
-        shadow_card      = "rgba(255,107,53,0.08)"
-        scrollbar_thumb  = "#F0C8B0"
-        active_conv_bg   = "#FFF0E6"
-        active_conv_border= "#FF8066"
-
-    max_w = "1420px" if st.session_state.get("_active_doubt") else "920px"
-
-    return f"""
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
-
-    /* ── Reset & Base ─────────────────────────────────────────────────── */
-    *, *::before, *::after {{ box-sizing: border-box; margin: 0; }}
-    html, body,
-    [data-testid="stAppViewContainer"],
-    [data-testid="stHeader"] {{
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
-        background-color: {bg_main} !important;
-        color: {text_main} !important;
-    }}
-    #MainMenu, footer, header {{ visibility: hidden; }}
-    [data-testid="stToolbar"] {{ display: none !important; }}
-
-    /* ── Sidebar ─────────────────────────────────────────────────────── */
-    [data-testid="stSidebar"] {{
-        background: {bg_sidebar} !important;
-        border-right: 1px solid {border_color} !important;
-    }}
-    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {{
-        color: {text_main} !important;
-    }}
-    /* Default sidebar buttons — thread list */
-    [data-testid="stSidebar"] .stButton > button {{
-        width: 100%;
-        text-align: left;
-        background: transparent;
-        border: 1px solid transparent;
-        color: {btn_text};
-        border-radius: 10px;
-        padding: 8px 12px;
-        font-size: 13px;
-        font-weight: 400;
-        transition: all 0.18s ease;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }}
-    [data-testid="stSidebar"] .stButton > button:hover {{
-        background: {active_conv_bg} !important;
-        border-color: {active_conv_border} !important;
-        color: {primary} !important;
-    }}
-
-    /* ── New Chat button ─────────────────────────────────────────────── */
-    .new-chat-btn > button {{
-        background: linear-gradient(135deg, {primary} 0%, {primary_coral} 100%) !important;
-        color: #FFFFFF !important;
-        border: none !important;
-        border-radius: 12px !important;
-        font-weight: 700 !important;
-        font-size: 14px !important;
-        padding: 11px 18px !important;
-        transition: all 0.22s ease !important;
-        box-shadow: 0 4px 18px {shadow_primary} !important;
-        letter-spacing: 0.3px !important;
-    }}
-    .new-chat-btn > button:hover {{
-        transform: translateY(-2px) !important;
-        box-shadow: 0 8px 28px {shadow_primary} !important;
-        filter: brightness(1.06) !important;
-    }}
-    .new-chat-btn > button:active {{
-        transform: translateY(0) !important;
-        filter: brightness(0.97) !important;
-    }}
-
-    /* ── Theme toggle buttons ─────────────────────────────────────────── */
-    .theme-btn-active > button {{
-        background: linear-gradient(135deg, {primary} 0%, {primary_coral} 100%) !important;
-        color: #FFFFFF !important;
-        border: none !important;
-        border-radius: 8px !important;
-        font-weight: 600 !important;
-        font-size: 12px !important;
-        box-shadow: 0 2px 10px {shadow_primary} !important;
-    }}
-    .theme-btn-inactive > button {{
-        background: transparent !important;
-        color: {btn_action} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 8px !important;
-        font-size: 12px !important;
-    }}
-    .theme-btn-inactive > button:hover {{
-        border-color: {primary} !important;
-        color: {primary} !important;
-        background: {user_bubble} !important;
-    }}
-
-    /* ── Active conversation item ─────────────────────────────────────── */
-    .conv-active > button {{
-        background: {active_conv_bg} !important;
-        border-color: {active_conv_border} !important;
-        color: {primary} !important;
-        font-weight: 600 !important;
-    }}
-
-    /* ── Conversation rename / delete icon buttons ───────────────────── */
-    .conv-action-btn > button {{
-        background: transparent !important;
-        border: none !important;
-        color: {btn_action} !important;
-        padding: 2px 6px !important;
-        font-size: 12px !important;
-        min-height: 0 !important;
-        line-height: 1 !important;
-        width: auto !important;
-        border-radius: 4px !important;
-        transition: all 0.15s ease !important;
-    }}
-    .conv-action-btn > button:hover {{
-        color: {primary} !important;
-        background: {user_bubble} !important;
-    }}
-    .conv-delete-btn > button:hover {{
-        color: #EF4444 !important;
-        background: rgba(239,68,68,0.10) !important;
-    }}
-
-    /* ── Sidebar section labels ───────────────────────────────────────── */
-    .sidebar-section {{
-        font-size: 10px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 1.4px;
-        color: {btn_action};
-        padding: 10px 4px 5px;
-        margin-top: 4px;
-    }}
-
-    /* ── Main content area ───────────────────────────────────────────── */
-    [data-testid="stMainBlockContainer"], [data-testid="stMain"], .main .block-container {{
-        background: {bg_main} !important;
-        padding-top: 16px !important;
-        max-width: {max_w} !important;
-        margin: 0 auto !important;
-        padding-left: 20px !important;
-        padding-right: 20px !important;
-        transition: max-width 0.25s ease !important;
-    }}
-
-    /* ── Hero / Welcome screen ───────────────────────────────────────── */
-    .hero-header {{
-        text-align: center;
-        padding: 48px 20px 28px;
-    }}
-    .hero-logo-ring {{
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 72px;
-        height: 72px;
-        border-radius: 20px;
-        background: linear-gradient(135deg, {primary} 0%, {primary_coral} 100%);
-        box-shadow: 0 8px 32px {shadow_primary};
-        font-size: 2rem;
-        margin-bottom: 20px;
-    }}
-    .hero-title {{
-        font-size: 2.9rem;
-        font-weight: 800;
-        background: linear-gradient(135deg, {primary} 0%, {primary_coral} 55%, {accent} 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        background-clip: text;
-        line-height: 1.18;
-        margin-bottom: 14px;
-        letter-spacing: -0.5px;
-    }}
-    .hero-subtitle {{
-        font-size: 1.05rem;
-        color: {text_muted};
-        font-weight: 400;
-        line-height: 1.6;
-        max-width: 540px;
-        margin: 0 auto;
-    }}
-
-    /* ── Capability / suggestion cards ───────────────────────────────── */
-    .capability-grid {{
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 14px;
-        margin: 28px 0 8px;
-    }}
-    .capability-card {{
-        background: {card_bg};
-        border: 1px solid {border_color};
-        border-radius: 16px;
-        padding: 20px;
-        transition: all 0.22s ease;
-        cursor: pointer;
-        position: relative;
-        overflow: hidden;
-    }}
-    .capability-card::before {{
-        content: '';
-        position: absolute;
-        top: 0; left: 0; right: 0;
-        height: 3px;
-        background: linear-gradient(90deg, {primary}, {primary_coral});
-        opacity: 0;
-        transition: opacity 0.22s ease;
-        border-radius: 16px 16px 0 0;
-    }}
-    .capability-card:hover {{
-        border-color: {primary_coral};
-        background: {card_hover};
-        transform: translateY(-3px);
-        box-shadow: 0 10px 32px {shadow_card};
-    }}
-    .capability-card:hover::before {{ opacity: 1; }}
-    .capability-icon {{
-        font-size: 1.7rem;
-        margin-bottom: 10px;
-        display: block;
-    }}
-    .capability-title {{
-        font-size: 0.95rem;
-        font-weight: 700;
-        color: {text_main};
-        margin-bottom: 5px;
-    }}
-    .capability-desc {{ font-size: 0.82rem; color: {text_muted}; line-height: 1.5; }}
-
-    /* ── Interactive Suggestion Cards ───────────────────────────────── */
-    .card-btn > button {{
-        background: {card_bg} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 16px !important;
-        padding: 18px 20px !important;
-        text-align: left !important;
-        color: {text_main} !important;
-        transition: all 0.22s ease !important;
-        width: 100% !important;
-        min-height: 96px !important;
-        box-shadow: 0 2px 10px {shadow_card} !important;
-        position: relative !important;
-        display: flex !important;
-        flex-direction: column !important;
-        justify-content: flex-start !important;
-        white-space: pre-wrap !important;
-        line-height: 1.45 !important;
-    }}
-    .card-btn > button:hover {{
-        border-color: {primary} !important;
-        background: {card_hover} !important;
-        transform: translateY(-3px) !important;
-        box-shadow: 0 10px 28px {shadow_primary} !important;
-        color: {text_main} !important;
-    }}
-    .card-btn > button:active {{
-        transform: translateY(0) !important;
-    }}
-
-    /* ── Chat messages ───────────────────────────────────────────────── */
-    [data-testid="stChatMessage"] {{
-        background: transparent !important;
-        border: none !important;
-        padding: 3px 0 !important;
-        margin-bottom: 3px !important;
-    }}
-
-    /* Assistant messages: left-aligned compact card container with consistent padding */
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"]),
-    [data-testid="stChatMessage"]:not(:has([data-testid="chatAvatarIcon-user"])) {{
-        width: 100% !important;
-        max-width: 100% !important;
-        margin-right: auto !important;
-        padding: 3px 0 !important;
-    }}
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"]) [data-testid="stChatMessageContent"],
-    [data-testid="stChatMessage"]:not(:has([data-testid="chatAvatarIcon-user"])) [data-testid="stChatMessageContent"] {{
-        width: 100% !important;
-        max-width: 860px !important;
-        background: {card_bg} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 4px 18px 18px 18px !important;
-        padding: 14px 18px !important;
-        box-shadow: 0 2px 10px {shadow_card} !important;
-        color: {text_main} !important;
-        font-size: 14.5px !important;
-        line-height: 1.65 !important;
-    }}
-
-    /* User messages: right-aligned compact speech bubble */
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]),
-    .stChatMessage.user,
-    [data-testid="stChatMessage"][class*="user"],
-    [data-testid="stChatMessage"][data-testid*="user"] {{
-        flex-direction: row-reverse !important;
-        justify-content: flex-start !important;
-        width: 100% !important;
-        max-width: 100% !important;
-        margin: 2px 0 2px auto !important;
-        padding: 3px 0 !important;
-    }}
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) [data-testid="stChatMessageContent"],
-    .stChatMessage.user [data-testid="stChatMessageContent"],
-    [data-testid="stChatMessage"][class*="user"] [data-testid="stChatMessageContent"] {{
-        flex: 1 1 auto !important;
-        width: 100% !important;
-        max-width: 100% !important;
-        display: flex !important;
-        flex-direction: column !important;
-        align-items: flex-end !important;
-        background: transparent !important;
-        border: none !important;
-        padding: 0 !important;
-        box-shadow: none !important;
-    }}
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) [data-testid="stMarkdown"] {{
-        width: fit-content !important;
-        max-width: min(75%, 660px) !important;
-        align-self: flex-end !important;
-    }}
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) [data-testid="stMarkdownContainer"] {{
-        width: fit-content !important;
-        max-width: 100% !important;
-        background: {user_bubble} !important;
-        border: 1px solid {user_border} !important;
-        border-radius: 18px 4px 18px 18px !important;
-        padding: 9px 15px !important;
-        color: {text_main} !important;
-        box-shadow: 0 2px 8px {shadow_card} !important;
-        font-size: 14px !important;
-        line-height: 1.5 !important;
-    }}
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) [data-testid="stMarkdownContainer"] p {{
-        margin-bottom: 0 !important;
-        color: {text_main} !important;
-    }}
-
-    /* Compact edit button for user message */
-    .user-edit-btn > button {{
-        background: transparent !important;
-        border: 1px solid transparent !important;
-        color: {btn_action} !important;
-        font-size: 11px !important;
-        padding: 2px 8px !important;
-        border-radius: 6px !important;
-        min-height: 0 !important;
-        line-height: 1.2 !important;
-        transition: all 0.15s ease !important;
-        margin-top: 1px !important;
-    }}
-    .user-edit-btn > button:hover {{
-        color: {primary} !important;
-        background: {user_bubble} !important;
-        border-color: {user_border} !important;
-    }}
-
-    /* Minimize gaps in action rows */
-    [data-testid="stChatMessage"] [data-testid="stHorizontalBlock"] {{
-        margin-top: 3px !important;
-        margin-bottom: 0 !important;
-        padding: 0 !important;
-        min-height: 0 !important;
-        gap: 6px !important;
-    }}
-    [data-testid="stChatMessage"] [data-testid="stColumn"] {{
-        padding: 0 !important;
-        min-height: 0 !important;
-    }}
-
-    /* ── Typography & HTML elements in responses ─────────────────────── */
-    [data-testid="stChatMessageContent"] h1,
-    [data-testid="stChatMessageContent"] h2,
-    [data-testid="stChatMessageContent"] h3,
-    [data-testid="stChatMessageContent"] h4 {{
-        color: {text_main} !important;
-        font-weight: 700 !important;
-        margin-top: 14px !important;
-        margin-bottom: 8px !important;
-        line-height: 1.3 !important;
-    }}
-    [data-testid="stChatMessageContent"] p {{
-        margin-bottom: 9px !important;
-        line-height: 1.7 !important;
-    }}
-    [data-testid="stChatMessageContent"] ul,
-    [data-testid="stChatMessageContent"] ol {{
-        margin-bottom: 12px !important;
-        padding-left: 24px !important;
-    }}
-    [data-testid="stChatMessageContent"] li {{
-        margin-bottom: 4px !important;
-        line-height: 1.6 !important;
-    }}
-    [data-testid="stChatMessageContent"] table {{
-        width: 100% !important;
-        border-collapse: collapse !important;
-        margin: 12px 0 !important;
-        font-size: 13.5px !important;
-    }}
-    [data-testid="stChatMessageContent"] th {{
-        background: {card_bg_alt} !important;
-        border: 1px solid {border_color} !important;
-        padding: 8px 12px !important;
-        font-weight: 600 !important;
-        text-align: left !important;
-        color: {primary} !important;
-    }}
-    [data-testid="stChatMessageContent"] td {{
-        border: 1px solid {border_color} !important;
-        padding: 8px 12px !important;
-        color: {text_main} !important;
-    }}
-    [data-testid="stChatMessageContent"] blockquote {{
-        border-left: 3px solid {primary} !important;
-        background: {card_bg_alt} !important;
-        padding: 8px 14px !important;
-        border-radius: 0 8px 8px 0 !important;
-        margin: 10px 0 !important;
-        color: {text_muted} !important;
-        font-style: italic !important;
-    }}
-
-    /* ── Thinking Indicator Animation ────────────────────────────────── */
-    @keyframes pulse-dot {{
-        0%, 100% {{ transform: scale(0.85); opacity: 0.5; }}
-        50% {{ transform: scale(1.2); opacity: 1; }}
-    }}
-    .thinking-dot {{
-        width: 8px;
-        height: 8px;
-        background: linear-gradient(135deg, {primary}, {primary_coral});
-        border-radius: 50%;
-        display: inline-block;
-        animation: pulse-dot 1.2s infinite ease-in-out;
-    }}
-    .thinking-dot:nth-child(2) {{ animation-delay: 0.2s; }}
-    .thinking-dot:nth-child(3) {{ animation-delay: 0.4s; }}
-
-    /* ── Code blocks & syntax highlighting ───────────────────────────── */
-    code {{
-        font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace !important;
-        background: {code_bg} !important;
-        color: {primary} !important;
-        padding: 2px 6px !important;
-        border-radius: 6px !important;
-        font-size: 0.88em !important;
-        border: 1px solid {border_color} !important;
-    }}
-    pre {{
-        background: {code_bg} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 12px !important;
-        padding: 14px 18px !important;
-        overflow-x: auto !important;
-    }}
-    pre code {{
-        background: transparent !important;
-        color: {text_main} !important;
-        padding: 0 !important;
-        border: none !important;
-    }}
-
-    /* ── Message action toolbar ──────────────────────────────────────── */
-    .msg-action-btn > button {{
-        background: transparent !important;
-        border: 1px solid {border_color} !important;
-        color: {btn_action} !important;
-        padding: 3px 10px !important;
-        font-size: 11px !important;
-        border-radius: 7px !important;
-        min-height: 0 !important;
-        line-height: 1.4 !important;
-        transition: all 0.15s ease !important;
-        font-weight: 500 !important;
-    }}
-    .msg-action-btn > button:hover {{
-        color: {primary} !important;
-        border-color: {primary} !important;
-        background: {user_bubble} !important;
-    }}
-    /* ── Floating Ask Doubt Button (Task 5) ────────────────────────── */
-    [data-testid="stColumn"]:has(.doubt-btn) [data-testid="stButton"] > button {{
-        background: rgba(255,107,53,0.12) !important;
-        border: 1px solid rgba(255,107,53,0.35) !important;
-        color: {primary} !important;
-        padding: 3px 12px !important;
-        font-size: 11.5px !important;
-        border-radius: 7px !important;
-        min-height: 0 !important;
-        line-height: 1.4 !important;
-        font-weight: 600 !important;
-        transition: all 0.18s ease !important;
-        display: inline-flex !important;
-        align-items: center !important;
-        gap: 4px !important;
-    }}
-    [data-testid="stColumn"]:has(.doubt-btn) [data-testid="stVerticalBlock"] {{
-        align-items: flex-end !important;
-    }}
-    [data-testid="stColumn"]:has(.doubt-btn) [data-testid="stButton"] > button:hover {{
-        background: linear-gradient(135deg, {primary} 0%, {primary_coral} 100%) !important;
-        color: #FFFFFF !important;
-        border-color: transparent !important;
-        box-shadow: 0 4px 14px {shadow_primary} !important;
-        transform: translateY(-1px) !important;
-    }}
-    [data-testid="stColumn"]:has(.doubt-btn-active) [data-testid="stButton"] > button {{
-        background: linear-gradient(135deg, {primary} 0%, {primary_coral} 100%) !important;
-        border: 1px solid transparent !important;
-        color: #FFFFFF !important;
-        padding: 3px 12px !important;
-        font-size: 11.5px !important;
-        border-radius: 7px !important;
-        min-height: 0 !important;
-        line-height: 1.4 !important;
-        font-weight: 700 !important;
-        box-shadow: 0 4px 14px {shadow_primary} !important;
-    }}
-    .doubt-close-btn > button {{
-        background: transparent !important;
-        border: 1px solid {border_color} !important;
-        color: {text_muted} !important;
-        padding: 2px 8px !important;
-        font-size: 13px !important;
-        border-radius: 6px !important;
-        line-height: 1.2 !important;
-        transition: all 0.15s ease !important;
-    }}
-    .doubt-close-btn > button:hover {{
-        border-color: {primary} !important;
-        color: {primary} !important;
-        background: {user_bubble} !important;
-    }}
-    .stForm .stButton > button {{
-        background: linear-gradient(135deg, {primary} 0%, {primary_coral} 100%) !important;
-        color: #FFFFFF !important;
-        border: none !important;
-        border-radius: 10px !important;
-        font-weight: 600 !important;
-        padding: 8px 16px !important;
-        transition: all 0.2s ease !important;
-        box-shadow: 0 4px 12px {shadow_primary} !important;
-    }}
-    .stForm .stButton > button:hover {{
-        transform: translateY(-1px) !important;
-        box-shadow: 0 6px 18px {shadow_primary} !important;
-        filter: brightness(1.05) !important;
-    }}
-    .msg-toolbar {{
-        display: flex;
-        gap: 8px;
-        margin-top: 8px;
-        align-items: center;
-        flex-wrap: wrap;
-    }}
-
-    /* ── Agent badges ───────────────────────────────────────────────── */
-    .agent-badge {{
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 3px 10px;
-        border-radius: 20px;
-        font-size: 10.5px;
-        font-weight: 700;
-        letter-spacing: 0.6px;
-        margin-bottom: 8px;
-        text-transform: uppercase;
-    }}
-    .badge-general  {{ background: rgba(16,185,129,0.12); color: #10b981; border: 1px solid rgba(16,185,129,0.28); }}
-    .badge-research {{ background: rgba(59,130,246,0.12); color: #3b82f6; border: 1px solid rgba(59,130,246,0.28); }}
-    .badge-rag      {{ background: rgba(255,107,53,0.12); color: {primary}; border: 1px solid rgba(255,107,53,0.28); }}
-    .badge-coding   {{ background: rgba(168,85,247,0.12); color: #a855f7; border: 1px solid rgba(168,85,247,0.28); }}
-
-    /* ── Chat input box ─────────────────────────────────────────────── */
-    [data-testid="stChatInput"] {{
-        background: {chat_input_bg} !important;
-        border: 1.5px solid {chat_input_border} !important;
-        border-radius: 16px !important;
-        color: {text_main} !important;
-        transition: all 0.2s ease !important;
-        box-shadow: 0 4px 18px {shadow_card} !important;
-    }}
-    [data-testid="stChatInput"]:hover {{
-        border-color: {accent} !important;
-    }}
-    [data-testid="stChatInput"]:focus-within {{
-        border-color: {primary} !important;
-        box-shadow: 0 0 0 3px rgba(255,107,53,0.22), 0 6px 24px {shadow_primary} !important;
-    }}
-    [data-testid="stChatInput"] textarea {{
-        background: transparent !important;
-        color: {text_main} !important;
-        font-size: 14px !important;
-    }}
-    [data-testid="stChatInput"] button {{
-        background: linear-gradient(135deg, {primary}, {primary_coral}) !important;
-        border-radius: 10px !important;
-        color: white !important;
-        border: none !important;
-        transition: all 0.18s ease !important;
-    }}
-    [data-testid="stChatInput"] button:hover {{
-        transform: scale(1.05) !important;
-        filter: brightness(1.08) !important;
-    }}
-    [data-testid="stChatInput"] button:disabled {{
-        background: {btn_action} !important;
-        opacity: 0.5 !important;
-        cursor: not-allowed !important;
-    }}
-
-    /* ── Bottom fixed chat input container ───────────────────────────── */
-    [data-testid="stBottom"] {{
-        background: {bg_main} !important;
-        padding-bottom: 0.85rem !important;
-        padding-top: 0.5rem !important;
-        z-index: 50 !important;
-        border-top: 1px solid transparent !important;
-    }}
-    [data-testid="stBottom"] > div {{
-        max-width: {max_w} !important;
-        margin: 0 auto !important;
-        transition: max-width 0.25s ease !important;
-    }}
-
-    /* ── Contextual doubt layout ─────────────────────────────────────── */
-    [data-testid="stHorizontalBlock"]:has(.doubt-panel-anchor) {{
-        align-items: flex-start !important;
-        gap: 1.25rem !important;
-    }}
-    [data-testid="stColumn"]:has(.chat-scroll-marker) {{
-        min-width: 0 !important;
-    }}
-    [data-testid="stColumn"]:has(.doubt-panel-anchor) {{
-        background: {card_bg} !important;
-        border: 1px solid rgba(255,107,53,0.3) !important;
-        border-radius: 16px !important;
-        padding: 14px 16px !important;
-        box-shadow: 0 4px 22px {shadow_card} !important;
-        position: sticky !important;
-        top: 1rem !important;
-        height: fit-content !important;
-        min-width: 270px !important;
-        transition: all 0.22s ease !important;
-    }}
-    .st-key-doubt-panel-header {{
-        padding-bottom: 8px !important;
-        border-bottom: 1px solid rgba(255,107,53,0.2) !important;
-        margin-bottom: 8px !important;
-    }}
-    .st-key-doubt-chat-history {{
-        background: {card_bg_alt} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 12px !important;
-        padding: 8px 10px !important;
-        overscroll-behavior: contain !important;
-        scrollbar-gutter: stable;
-    }}
-    .st-key-doubt-panel-form {{
-        margin-top: 8px !important;
-        padding-top: 8px !important;
-        border-top: 1px solid rgba(255,107,53,0.2) !important;
-    }}
-
-    /* ── Status / tool indicator ─────────────────────────────────────── */
-    [data-testid="stStatus"] {{
-        background: {card_bg} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 12px !important;
-    }}
-    [data-testid="stStatus"] [data-testid="stStatusLabel"] {{
-        color: {text_main} !important;
-    }}
-
-    /* ── Expander (Sources panel) ────────────────────────────────────── */
-    [data-testid="stExpander"] {{
-        background: {card_bg} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 12px !important;
-    }}
-    [data-testid="stExpander"] summary {{
-        color: {text_main} !important;
-    }}
-
-    /* ── File uploader ───────────────────────────────────────────────── */
-    [data-testid="stFileUploader"] {{
-        background: {card_bg} !important;
-        border: 1.5px dashed {user_border} !important;
-        border-radius: 12px !important;
-    }}
-    [data-testid="stFileUploader"]:hover {{
-        border-color: {primary} !important;
-    }}
-
-    /* ── Dividers & scrollbars ────────────────────────────────────────── */
-    hr {{ border-color: {border_color} !important; }}
-    ::-webkit-scrollbar {{ width: 5px; height: 5px; }}
-    ::-webkit-scrollbar-track {{ background: transparent; }}
-    ::-webkit-scrollbar-thumb {{
-        background: {scrollbar_thumb};
-        border-radius: 4px;
-    }}
-    ::-webkit-scrollbar-thumb:hover {{ background: {primary}; }}
-
-    /* ── Download buttons ─────────────────────────────────────────────── */
-    [data-testid="stDownloadButton"] > button {{
-        background: {card_bg_alt} !important;
-        border: 1px solid {border_color} !important;
-        color: {text_main} !important;
-        border-radius: 8px !important;
-        font-size: 12px !important;
-        font-weight: 500 !important;
-        transition: all 0.15s ease !important;
-    }}
-    [data-testid="stDownloadButton"] > button:hover {{
-        border-color: {primary} !important;
-        color: {primary} !important;
-        background: {user_bubble} !important;
-    }}
-
-    /* ── Caption & small text ─────────────────────────────────────────── */
-    .stCaption {{ color: {text_muted} !important; font-size: 11.5px !important; }}
-
-    /* ── Toast notifications ─────────────────────────────────────────── */
-    [data-testid="stToast"] {{
-        background: {card_bg} !important;
-        border: 1px solid {border_color} !important;
-        border-radius: 12px !important;
-        color: {text_main} !important;
-    }}
-
-    /* ── Responsive ───────────────────────────────────────────────────── */
-    @media (max-width: 768px) {{
-        .capability-grid {{ grid-template-columns: 1fr; gap: 10px; }}
-        .hero-title {{ font-size: 2.1rem; }}
-        .hero-header {{ padding: 32px 12px 20px; }}
-        [data-testid="stMain"], .main .block-container {{
-            padding-left: 10px !important;
-            padding-right: 10px !important;
-        }}
-        [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) [data-testid="stMarkdown"] {{
-            max-width: 88% !important;
-        }}
-        [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"]) [data-testid="stChatMessageContent"] {{
-            font-size: 14.5px !important;
-        }}
-        [data-testid="stHorizontalBlock"]:has(.doubt-panel-anchor) {{
-            display: block !important;
-        }}
-        [data-testid="stColumn"]:has(.doubt-panel-anchor) {{
-            width: 100% !important;
-            margin-top: 1rem !important;
-            position: relative !important;
-            top: 0 !important;
-            border-radius: 14px !important;
-        }}
-    }}
-    @media (max-width: 480px) {{
-        .hero-title {{ font-size: 1.7rem; }}
-        .hero-logo-ring {{ width: 56px; height: 56px; font-size: 1.5rem; }}
-        .capability-card {{ padding: 14px; }}
-    }}
-    </style>
-    """
-
-st.markdown(get_theme_css(current_theme), unsafe_allow_html=True)
+_cur_page = st.session_state.get("_active_page", "home")
+is_home_view = (
+    (_cur_page in {"home", "workspace", "intelligence", "india_ai", "library", "history"})
+    and (st.session_state.get("_active_doubt") is None)
+    and (not st.session_state.get("_trigger_card_prompt"))
+)
+st.markdown(get_theme_css(current_theme, wide_home=is_home_view), unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Agent badge helper
@@ -1166,21 +377,24 @@ def tool_status_label(tool_name: str) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def new_chat():
-    """Start a fresh conversation thread."""
+    """Start a fresh conversation/research thread."""
+    st.session_state["_active_doubt"] = None
+    st.session_state["_show_home"] = False
+    st.session_state["_active_page"] = "chat"
     if not st.session_state.get("message_history"):
-        st.session_state["_active_doubt"] = None
         return
     new_tid = str(uuid.uuid4())
     st.session_state["thread_id"] = new_tid
     st.session_state["message_history"] = []
     st.session_state["pending_upload_confirmation"] = None
-    st.session_state["_active_doubt"] = None
 
 
 def switch_thread(tid: str):
     """Switch to an existing thread and restore its messages without duplication."""
     st.session_state["thread_id"] = tid
     st.session_state["_active_doubt"] = None
+    st.session_state["_show_home"] = False
+    st.session_state["_active_page"] = "chat"
     # Load from LangGraph checkpointer
     config = make_config(user_id, tid)
     try:
@@ -1285,6 +499,8 @@ def _delete_dialog():
                 new_tid = str(uuid.uuid4())
                 st.session_state["thread_id"] = new_tid
                 st.session_state["message_history"] = []
+                st.session_state["_show_home"] = True
+                st.session_state["_active_page"] = "home"
             st.session_state["_active_doubt"] = None
             st.session_state["_delete_tid"] = None
             st.session_state["_delete_title"] = None
@@ -1328,6 +544,37 @@ def _edit_dialog():
             st.rerun()
 
 
+@st.dialog("📎 Quick Upload Document")
+def _quick_upload_dialog():
+    """Upload PDF, DOCX, TXT, or MD documents into the current session vector store."""
+    st.markdown("Index a document locally with FAISS for RAG & Research Workspace Q&A:")
+    files = st.file_uploader(
+        "Select files",
+        type=["pdf", "docx", "txt", "md"],
+        accept_multiple_files=True,
+        key="modal_doc_uploader",
+    )
+    if files:
+        cur_tid = st.session_state["thread_id"]
+        ckey = f"{user_id}:{cur_tid}"
+        sdocs = st.session_state.setdefault("session_docs", {})
+        added = 0
+        for uf in files:
+            if any(d.get("filename") == uf.name for d in sdocs.get(ckey, [])):
+                continue
+            meta = ingest_document(uf.getvalue(), user_id=user_id, thread_id=cur_tid, filename=uf.name)
+            sdocs.setdefault(ckey, []).append(meta)
+            log_activity("document_upload", uf.name, f"Indexed {meta.get('chunks', 0)} chunks", "Chat")
+            st.success(f"Indexed `{uf.name}` ({meta.get('chunks', 0)} chunks).")
+            added += 1
+        if added > 0 and st.button("Done", type="primary", use_container_width=True):
+            st.session_state["_open_upload_modal"] = False
+            st.rerun()
+    if st.button("Close", use_container_width=True):
+        st.session_state["_open_upload_modal"] = False
+        st.rerun()
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Sidebar
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1335,59 +582,132 @@ def _edit_dialog():
 with st.sidebar:
     # ── Logo / Branding ──
     st.markdown("""
-    <div style="padding: 16px 4px 12px;">
+    <div style="padding: 12px 4px 10px;">
         <div style="display:flex; align-items:center; gap:10px;">
             <div style="
                 width:40px; height:40px; border-radius:12px;
-                background: linear-gradient(135deg, #FF6B35, #FF8066);
+                background: linear-gradient(135deg, var(--purple), var(--accent), var(--accent-secondary));
                 display:flex; align-items:center; justify-content:center;
-                font-size:1.2rem; box-shadow: 0 4px 14px rgba(255,107,53,0.35);
+                font-size:1.2rem; box-shadow: var(--shadow-accent);
                 flex-shrink:0;">🤖</div>
             <div>
-                <div style="font-size:1.1rem; font-weight:800; background: linear-gradient(135deg, #FF6B35, #FF8066); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; letter-spacing:-0.3px;">AI Assistant</div>
-                <div style="font-size:10px; color:#9E8E84; margin-top:1px; font-weight:500; letter-spacing:0.5px; text-transform:uppercase;">Multi-Agent Research</div>
+                <div style="font-size:1.06rem; font-weight:800; background: linear-gradient(135deg, var(--purple), var(--accent-secondary)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; letter-spacing:-0.3px;">AI Research Assistant</div>
+                <div style="font-size:10px; color:var(--text-secondary); margin-top:1px; font-weight:600; letter-spacing:0.5px; text-transform:uppercase;">Discovery Platform</div>
             </div>
         </div>
     </div>
     """, unsafe_allow_html=True)
 
     # ── Theme Toggle ──
-    col_th1, col_th2 = st.columns(2)
-    with col_th1:
-        dark_active = (current_theme == "dark")
-        dark_cls = "theme-btn-active" if dark_active else "theme-btn-inactive"
-        st.markdown(f'<div class="{dark_cls}">', unsafe_allow_html=True)
-        if st.button(
-            "🌙 Dark",
-            use_container_width=True,
-            key="theme_dark_btn",
-        ):
-            if not dark_active:
-                st.session_state["theme"] = "dark"
-                set_user_setting(user_id, "theme", "dark")
-                st.rerun()
-        st.markdown('</div>', unsafe_allow_html=True)
-    with col_th2:
-        light_active = (current_theme == "light")
-        light_cls = "theme-btn-active" if light_active else "theme-btn-inactive"
-        st.markdown(f'<div class="{light_cls}">', unsafe_allow_html=True)
-        if st.button(
-            "☀️ Light",
-            use_container_width=True,
-            key="theme_light_btn",
-        ):
-            if not light_active:
-                st.session_state["theme"] = "light"
-                set_user_setting(user_id, "theme", "light")
-                st.rerun()
-        st.markdown('</div>', unsafe_allow_html=True)
+    with st.container(key="theme_toggle_group"):
+        col_th1, col_th2 = st.columns(2)
+        with col_th1:
+            dark_active = (current_theme == "dark")
+            if st.button(
+                "🌙 Dark",
+                type="primary" if dark_active else "secondary",
+                use_container_width=True,
+                key="theme_dark_btn",
+            ):
+                if not dark_active:
+                    st.session_state["theme"] = "dark"
+                    set_user_setting(user_id, "theme", "dark")
+                    st.rerun()
+        with col_th2:
+            light_active = (current_theme == "light")
+            if st.button(
+                "☀️ Light",
+                type="primary" if light_active else "secondary",
+                use_container_width=True,
+                key="theme_light_btn",
+            ):
+                if not light_active:
+                    st.session_state["theme"] = "light"
+                    set_user_setting(user_id, "theme", "light")
+                    st.rerun()
 
-    # ── New Chat Button (Single modern button) ──
-    st.markdown('<div class="new-chat-btn" style="margin-top:10px; margin-bottom:12px;">', unsafe_allow_html=True)
-    if st.button("➕  New Chat", use_container_width=True, key="new_chat_btn"):
+    # ── Left Sidebar Primary Navigation (6 Pages) ──
+    st.markdown('<div class="sidebar-section">🧭 Navigation</div>', unsafe_allow_html=True)
+    active_nav = st.session_state.get("_active_page", "home")
+    nav_items = [
+        ("home", "🏠  Home"),
+        ("workspace", "🔬  Research Workspace"),
+        ("intelligence", "🌐  AI Intelligence Hub"),
+        ("india_ai", "🇮🇳  India AI Discovery"),
+        ("library", "📚  Research Library"),
+        ("history", "🕘  Research History"),
+    ]
+    for page_id, page_label in nav_items:
+        is_nav_cur = (active_nav == page_id)
+        if st.button(
+            page_label,
+            type="primary" if is_nav_cur else "secondary",
+            use_container_width=True,
+            key=f"nav_btn_{page_id}",
+        ):
+            if not is_nav_cur:
+                st.session_state["_active_page"] = page_id
+                st.session_state["_show_home"] = (page_id == "home")
+                st.session_state["_active_doubt"] = None
+                if page_id == "home":
+                    st.session_state["_scroll_home_top"] = True
+                st.rerun()
+
+    # ── Quick Actions ──
+    st.markdown('<div class="sidebar-section">⚡ Quick Actions</div>', unsafe_allow_html=True)
+    if st.button("➕  New Research", use_container_width=True, key="new_chat_btn"):
         new_chat()
         st.rerun()
-    st.markdown('</div>', unsafe_allow_html=True)
+
+    qa_c1, qa_c2 = st.columns(2, gap="small")
+    with qa_c1:
+        if st.button("📎 Upload", use_container_width=True, key="qa_upload_doc", help="Upload document for RAG Q&A"):
+            st.session_state["_open_upload_modal"] = True
+    with qa_c2:
+        if st.button("💭 Ask Doubt", use_container_width=True, key="qa_ask_doubt", help="Open Contextual Doubt Window on latest AI response"):
+            msgs_now = st.session_state.get("message_history", [])
+            last_ai_idx = next((i for i in range(len(msgs_now) - 1, -1, -1) if msgs_now[i].get("role") == "assistant"), None)
+            st.session_state["_active_page"] = "chat"
+            st.session_state["_show_home"] = False
+            if last_ai_idx is not None:
+                orig_p = next((msgs_now[k]["content"] for k in range(last_ai_idx - 1, -1, -1) if msgs_now[k].get("role") == "user"), "")
+                st.session_state["_active_doubt"] = {
+                    "message_index": last_ai_idx,
+                    "original_prompt": orig_p,
+                    "original_response": msgs_now[last_ai_idx]["content"],
+                }
+            else:
+                st.toast("Start a chat response first, then click ❓ Ask Doubt on any answer!")
+            st.rerun()
+
+    if st.session_state.get("_open_upload_modal"):
+        _quick_upload_dialog()
+
+    # ── Notifications & User Profile ──
+    unread_n = count_unread_notifications()
+    notif_lbl = f"🔔 Notifications ({unread_n})" if unread_n else "🔔 Notifications"
+    with st.expander(notif_lbl, expanded=False):
+        notifs = list_notifications(limit=6)
+        if not notifs:
+            st.caption("No feed updates recorded yet.")
+        else:
+            for nf in notifs:
+                tag = "🆕 " if nf.get("is_read") == 0 else ""
+                st.caption(f"{tag}**{nf['feed_type'].replace('_', ' ').title()}:** {nf['title'][:58]}")
+            if unread_n > 0 and st.button("Mark All Read", key="mark_notif_read_btn", use_container_width=True):
+                mark_notifications_read()
+                st.rerun()
+
+    saved_name = get_user_setting(user_id, "profile_name", default="Researcher")
+    with st.expander(f"👤 {saved_name} · Profile & Settings", expanded=False):
+        prof_name = st.text_input("Display Name", value=saved_name, key="profile_name_in")
+        if st.button("Save Profile", key="save_profile_btn", use_container_width=True):
+            set_user_setting(user_id, "profile_name", prof_name.strip() or "Researcher")
+            st.toast("Profile updated!")
+        st.caption(
+            f"Auto-refresh intervals: Papers **{settings.research_feed_refresh_hours:g}h** · "
+            f"News **{settings.global_news_refresh_hours:g}h** · IndiaAI **{settings.india_ai_refresh_hours:g}h**"
+        )
 
     # ── Chat History / Conversations (Grouped by Date) ──
     st.markdown('<div class="sidebar-section">💬 Chat History</div>', unsafe_allow_html=True)
@@ -1415,9 +735,9 @@ with st.sidebar:
         filtered_threads = all_detailed
 
     if not filtered_threads:
-        msg = "No matching conversations found." if search_query.strip() else "No conversations yet. Start a New Chat!"
+        msg = "No matching conversations found." if search_query.strip() else "No conversations yet. Start a New Research!"
         st.markdown(
-            f'<div style="color:#64748b;font-size:12px;padding:8px 4px;">{msg}</div>',
+            f'<div style="color:var(--text-secondary);font-size:12px;padding:8px 4px;">{msg}</div>',
             unsafe_allow_html=True,
         )
     else:
@@ -1425,7 +745,7 @@ with st.sidebar:
         grouped = group_threads_by_date(filtered_threads)
         for group_label, group_items in grouped.items():
             st.markdown(
-                f'<div style="font-size:10px;font-weight:700;color:#9E8E84;text-transform:uppercase;letter-spacing:1px;padding:6px 2px 2px;margin-top:4px;">{group_label}</div>',
+                f'<div class="sidebar-group-label">{group_label}</div>',
                 unsafe_allow_html=True,
             )
             for item in group_items:
@@ -1436,25 +756,28 @@ with st.sidebar:
 
                 col_title, col_rename, col_delete = st.columns([6, 1, 1])
                 with col_title:
-                    active_cls = "conv-active" if is_active else ""
-                    st.markdown(f'<div class="{active_cls}">', unsafe_allow_html=True)
-                    if st.button(display_title, key=f"thread_btn_{tid}", use_container_width=True):
+                    if st.button(
+                        display_title,
+                        type="primary" if is_active else "secondary",
+                        key=f"thread_btn_{tid}",
+                        use_container_width=True,
+                    ):
                         if not is_active:
                             switch_thread(tid)
                             st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
+                        elif st.session_state.get("_active_page", "home") != "chat":
+                            st.session_state["_active_page"] = "chat"
+                            st.session_state["_show_home"] = False
+                            st.session_state["_active_doubt"] = None
+                            st.rerun()
                 with col_rename:
-                    st.markdown('<div class="conv-action-btn">', unsafe_allow_html=True)
                     if st.button("✏️", key=f"rename_btn_{tid}", help="Rename conversation"):
                         st.session_state["_rename_tid"] = tid
                         st.session_state["_rename_current"] = title
-                    st.markdown('</div>', unsafe_allow_html=True)
                 with col_delete:
-                    st.markdown('<div class="conv-action-btn conv-delete-btn">', unsafe_allow_html=True)
                     if st.button("🗑️", key=f"delete_btn_{tid}", help="Delete conversation"):
                         st.session_state["_delete_tid"] = tid
                         st.session_state["_delete_title"] = title
-                    st.markdown('</div>', unsafe_allow_html=True)
 
     # Trigger dialogs if requested
     if st.session_state.get("_rename_tid"):
@@ -1572,7 +895,7 @@ with st.sidebar:
 
     st.caption(f"Session: `{user_id[-8:]}`")
     st.markdown("""
-    <div style="padding: 10px 4px 4px; font-size:10px; color:#9E8E84; text-align:center;">
+    <div style="padding: 10px 4px 4px; font-size:10px; color:var(--text-secondary); text-align:center;">
         🟠 Multi-Agent AI Research Assistant
     </div>
     """, unsafe_allow_html=True)
@@ -1599,8 +922,8 @@ if active_doubt is not None:
         st.session_state["_active_doubt"] = None
         active_doubt = None
 
-# Create side-by-side columns if contextual doubt window is open
-if active_doubt is not None:
+# Create side-by-side columns if contextual doubt window is open inside Chat View
+if active_doubt is not None and st.session_state.get("_active_page", "home") == "chat":
     col_main, col_doubt = st.columns([0.67, 0.33], gap="medium")
 else:
     col_main = st.container()
@@ -1646,88 +969,108 @@ elif user_input and not is_generating:
         append_user_message(cleaned_input)
         touch_thread(user_id, thread_id)
 
-# ── Render Main Chat Column ──
+if prompt_to_stream:
+    st.session_state["_show_home"] = False
+    st.session_state["_active_page"] = "chat"
+
+active_page = st.session_state.get("_active_page", "home")
+is_chat_page = (active_page == "chat")
+show_home = (active_page == "home")
+
+# ── Render Main Chat / Discovery Column ──
 with col_main:
-    if active_doubt is not None:
+    if is_chat_page and active_doubt is not None:
         st.markdown('<span class="chat-scroll-marker" aria-hidden="true"></span>', unsafe_allow_html=True)
 
-    # ── Welcome screen (empty chat) ──
-    if not message_history:
-        st.markdown("""
-        <div class="hero-header">
-            <div class="hero-logo-ring">🤖</div>
-            <div class="hero-title">AI Research Assistant</div>
-            <div class="hero-subtitle">
-                Powered by Multi-Agent Intelligence · Groq · LangGraph<br>
-                Select a starter prompt below or ask any question to get started.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        c_col1, c_col2 = st.columns(2)
-        with c_col1:
-            st.markdown('<div class="card-btn">', unsafe_allow_html=True)
-            if st.button(
-                "🔍  **Web Research**\n\nSearch live web, news, stock quotes & current data in real time",
-                key="card_btn_research",
-                use_container_width=True,
-            ):
-                st.session_state["_trigger_card_prompt"] = "Search the web for the latest breakthroughs in multi-agent AI systems and summarize key trends."
-                st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-
-            st.markdown('<div class="card-btn" style="margin-top:12px;">', unsafe_allow_html=True)
-            if st.button(
-                "💻  **Coding Assistant**\n\nGenerate, debug, review and explain code in any language",
-                key="card_btn_coding",
-                use_container_width=True,
-            ):
-                st.session_state["_trigger_card_prompt"] = "Write a Python script for an asynchronous task queue with retry logic and error handling."
-                st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-
-        with c_col2:
-            st.markdown('<div class="card-btn">', unsafe_allow_html=True)
-            doc_card_label = (
-                "📄  **Document Q&A**\n\nAsk questions about your uploaded documents"
-                if current_docs
-                else "📄  **Document Q&A**\n\nUpload a PDF, DOCX, TXT or MD in sidebar to ask questions"
-            )
-            if st.button(
-                doc_card_label,
-                key="card_btn_doc_qa",
-                use_container_width=True,
-            ):
-                if current_docs:
-                    st.session_state["_trigger_card_prompt"] = "Summarize the key topics and findings across my uploaded documents."
-                else:
-                    st.session_state["_trigger_card_prompt"] = "How does multi-document RAG work and what file types can I upload?"
-                st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-
-            st.markdown('<div class="card-btn" style="margin-top:12px;">', unsafe_allow_html=True)
-            if st.button(
-                "💬  **General Chat**\n\nAsk anything — from timeless knowledge to creative reasoning",
-                key="card_btn_general",
-                use_container_width=True,
-            ):
-                st.session_state["_trigger_card_prompt"] = "Explain how multi-agent LLM systems with a supervisor agent compare to single-prompt models."
-                st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-
-    # Attachment / Document Context Indicator
-    if current_docs:
-        doc_names = ", ".join(f"`{d.get('filename')}`" for d in current_docs[:3])
-        extra = f" +{len(current_docs) - 3} more" if len(current_docs) > 3 else ""
-        st.markdown(
-            f'<div style="font-size:11.5px; color:#FF8066; margin-bottom:8px; display:flex; align-items:center; gap:6px;">'
-            f'<span>📎</span> <span><b>{len(current_docs)} document(s) active:</b> {doc_names}{extra}</span>'
-            f'</div>',
-            unsafe_allow_html=True,
+    if active_page == "home":
+        # ── Welcome / Reference-Aligned AI Research Discovery Homepage ──
+        render_homepage(
+            current_docs=current_docs,
+            recent_threads=all_detailed,
+            on_switch_thread=switch_thread,
         )
+        if st.session_state.pop("_scroll_home_top", False):
+            components.html(
+                """
+                <script>
+                    (function() {
+                        const win = window.parent;
+                        const doc = win.document;
+                        const el = doc.querySelector('[data-testid="stAppScrollToBottomContainer"]') || doc.querySelector('section.stMain');
+                        if (!el) return;
+                        let active = true;
+                        const forceTop = () => {
+                            if (!active) return;
+                            if (el.scrollTop !== 0) {
+                                el.scrollTo({ top: 0, behavior: 'instant' });
+                            }
+                            win.scrollTo(0, 0);
+                        };
+                        const cleanup = () => {
+                            el.removeEventListener('scroll', onScroll);
+                            ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(
+                                ev => win.removeEventListener(ev, stop, { capture: true })
+                            );
+                        };
+                        const stop = () => { active = false; cleanup(); };
+                        const onScroll = () => { if (active && el.scrollTop > 0) forceTop(); };
+                        el.addEventListener('scroll', onScroll, { passive: true });
+                        ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(
+                            ev => win.addEventListener(ev, stop, { capture: true, once: true, passive: true })
+                        );
+                        forceTop();
+                        [50, 180, 380, 650, 1000].forEach(ms => setTimeout(forceTop, ms));
+                        setTimeout(() => { active = false; cleanup(); }, 1800);
+                    })();
+                </script>
+                """,
+                height=0,
+            )
+    elif active_page == "workspace":
+        render_research_workspace_page(user_id=user_id, thread_id=thread_id, current_docs=current_docs)
+    elif active_page == "intelligence":
+        render_ai_intelligence_hub_page()
+    elif active_page == "india_ai":
+        render_india_ai_discovery_page()
+    elif active_page == "library":
+        render_research_library_page(user_id=user_id, thread_id=thread_id, current_docs=current_docs)
+    elif active_page == "history":
+        render_research_history_page(user_id=user_id, on_switch_thread=switch_thread)
+    else:
+        # ── Upper-left Back to Home button ──
+        if st.button("←", key="back_to_home_btn", help="Back to Home", type="secondary"):
+            st.session_state["_show_home"] = True
+            st.session_state["_active_page"] = "home"
+            st.session_state["_active_doubt"] = None
+            st.session_state["_scroll_home_top"] = True
+            st.rerun()
+
+        # Attachment / Document Context Indicator
+        if current_docs:
+            doc_names = ", ".join(
+                f"<code>{html.escape(str(d.get('filename', '')))}</code>" for d in current_docs[:3]
+            )
+            extra = f" +{len(current_docs) - 3} more" if len(current_docs) > 3 else ""
+            st.markdown(
+                f'<div style="font-size:11.5px; color:var(--accent); margin-bottom:8px; display:flex; align-items:center; gap:6px;">'
+                f'<span>📎</span> <span><b>{len(current_docs)} document(s) active:</b> {doc_names}{extra}</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+        if not message_history and not prompt_to_stream and not st.session_state.get("_is_generating"):
+            st.markdown(
+                """
+                <div class="new-chat-empty-state">
+                    <h3>✨ New Research Conversation</h3>
+                    <p>Ask anything below — Multi-Agent Research, Document Q&amp;A, Coding Assistant, or General Chat.</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
     # ── Handle interrupted / stopped generation from previous run ──
-    if st.session_state.get("_is_generating"):
+    if is_chat_page and st.session_state.get("_is_generating"):
         st.session_state["_is_generating"] = False
         partial_text = st.session_state.get("_current_stream_text", "").strip()
         partial_agent = st.session_state.get("_current_stream_agent", "General")
@@ -1740,7 +1083,8 @@ with col_main:
         st.toast("⏹️ Generation stopped.")
 
     # ── Render existing messages ──
-    for idx, msg in enumerate(message_history):
+    rendered_messages = message_history if is_chat_page else []
+    for idx, msg in enumerate(rendered_messages):
         role = msg["role"]
         content = clean_markdown_content(msg.get("content", ""))
         agent_name = msg.get("agent_name")
@@ -1751,27 +1095,47 @@ with col_main:
             st.markdown(content)
 
             if role == "user":
-                _, col_u_edit = st.columns([0.88, 0.12])
+                _, col_u_edit = st.columns([0.82, 0.18])
                 with col_u_edit:
-                    st.markdown('<div class="user-edit-btn">', unsafe_allow_html=True)
                     if st.button("✏️ Edit", key=f"edit_btn_{idx}", help="Edit this message and re-branch the conversation"):
                         st.session_state["_edit_msg_idx"] = idx
                         st.session_state["_edit_msg_content"] = content
                         st.session_state["_active_doubt"] = None
                         st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
 
             elif role == "assistant":
                 is_doubt_active = (
                     active_doubt is not None and active_doubt.get("message_index") == idx
                 )
-                doubt_cls = "doubt-btn-active" if is_doubt_active else "doubt-btn"
                 doubt_label = "💭 Active Doubt" if is_doubt_active else "❓ Ask Doubt"
+                current_fb = get_message_feedback(user_id, thread_id, idx)
 
-                _, col_d = st.columns([0.72, 0.28])
+                col_fb1, col_fb2, _, col_d = st.columns([0.10, 0.10, 0.45, 0.35])
+                with col_fb1:
+                    if st.button(
+                        "👍",
+                        type="primary" if current_fb == "like" else "secondary",
+                        key=f"fb_like_{idx}",
+                        help="Helpful response",
+                    ):
+                        save_message_feedback(user_id, thread_id, idx, "like")
+                        st.rerun()
+                with col_fb2:
+                    if st.button(
+                        "👎",
+                        type="primary" if current_fb == "dislike" else "secondary",
+                        key=f"fb_dislike_{idx}",
+                        help="Needs improvement",
+                    ):
+                        save_message_feedback(user_id, thread_id, idx, "dislike")
+                        st.rerun()
                 with col_d:
-                    st.markdown(f'<div class="{doubt_cls}">', unsafe_allow_html=True)
-                    if st.button(doubt_label, key=f"doubt_btn_{idx}", help="Ask a doubt about this response"):
+                    if st.button(
+                        doubt_label,
+                        type="primary" if is_doubt_active else "secondary",
+                        key=f"doubt_btn_{idx}",
+                        help="Ask a doubt about this response",
+                    ):
                         if is_doubt_active:
                             st.session_state["_active_doubt"] = None
                         else:
@@ -1793,7 +1157,6 @@ with col_main:
                                 "original_response": content,
                             }
                         st.rerun()
-                    st.markdown('</div>', unsafe_allow_html=True)
 
     # ── Stream new response if user submitted input ──
     if prompt_to_stream:
@@ -1835,10 +1198,8 @@ with col_main:
         with st.chat_message("assistant"):
             stop_placeholder = st.empty()
             with stop_placeholder:
-                st.markdown('<div class="msg-action-btn">', unsafe_allow_html=True)
                 if st.button("⏹️ Stop Generating", key="stop_gen_active_btn", type="secondary"):
                     pass
-                st.markdown('</div>', unsafe_allow_html=True)
 
             status_holder = {"box": None, "error": False}
             sources_holder = {"web": [], "rag_sources": {}}
@@ -1850,7 +1211,7 @@ with col_main:
                     <span class="thinking-dot"></span>
                     <span class="thinking-dot"></span>
                     <span class="thinking-dot"></span>
-                    <span style="color:#FF8066; font-size:13px; font-weight:600; margin-left:4px;">AI Assistant is thinking…</span>
+                    <span style="color:var(--accent); font-size:13px; font-weight:600; margin-left:4px;">AI Assistant is thinking…</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1962,11 +1323,11 @@ with col_main:
             if sources_holder["web"] or sources_holder["rag_sources"]:
                 with st.expander(f"📚 Sources & Citations ({len(sources_holder['web']) + len(sources_holder['rag_sources'])})", expanded=False):
                     if sources_holder["web"]:
-                        st.markdown("<div style='font-size:11px; font-weight:700; color:#FF8066; text-transform:uppercase; margin-bottom:6px;'>🌐 Web Sources</div>", unsafe_allow_html=True)
+                        st.markdown("<div style='font-size:11px; font-weight:700; color:var(--accent); text-transform:uppercase; margin-bottom:6px;'>🌐 Web Sources</div>", unsafe_allow_html=True)
                         for s in sources_holder["web"]:
                             st.markdown(f"- [{s['title']}]({s['link']})")
                     if sources_holder["rag_sources"]:
-                        st.markdown("<div style='font-size:11px; font-weight:700; color:#FF8066; text-transform:uppercase; margin-top:8px; margin-bottom:6px;'>📄 Document Passages</div>", unsafe_allow_html=True)
+                        st.markdown("<div style='font-size:11px; font-weight:700; color:var(--accent); text-transform:uppercase; margin-top:8px; margin-bottom:6px;'>📄 Document Passages</div>", unsafe_allow_html=True)
                         for src, pages in sources_holder["rag_sources"].items():
                             ext = src.rsplit(".", 1)[-1].lower() if "." in src else ""
                             icon = "📄" if ext == "pdf" else ("📑" if ext == "docx" else ("🗒️" if ext == "md" else "📝"))
@@ -1980,23 +1341,24 @@ with col_main:
         append_assistant_message(clean_ai_response, agent_name=agent_name)
         st.rerun()
 
-    # Smooth auto-scroll to bottom
-    st.markdown(
-        """
-        <script>
-            (function() {
-                const mainEl = window.parent.document.querySelector('[data-testid="stAppViewContainer"]') || window.parent.document.body;
-                if (mainEl) {
-                    mainEl.scrollTo({ top: mainEl.scrollHeight, behavior: 'smooth' });
-                }
-            })();
-        </script>
-        """,
-        unsafe_allow_html=True,
-    )
+    # Smooth auto-scroll to bottom only when inside an active conversation
+    if is_chat_page and message_history:
+        st.markdown(
+            """
+            <script>
+                (function() {
+                    const mainEl = window.parent.document.querySelector('[data-testid="stAppViewContainer"]') || window.parent.document.body;
+                    if (mainEl) {
+                        mainEl.scrollTo({ top: mainEl.scrollHeight, behavior: 'smooth' });
+                    }
+                })();
+            </script>
+            """,
+            unsafe_allow_html=True,
+        )
 
 # ── Render Right-Side Contextual Doubt Window (Task 5) ──
-if col_doubt is not None and active_doubt is not None:
+if is_chat_page and col_doubt is not None and active_doubt is not None:
     with col_doubt:
         st.markdown('<span class="doubt-panel-anchor" aria-hidden="true"></span>', unsafe_allow_html=True)
         d_idx = active_doubt["message_index"]
@@ -2011,17 +1373,15 @@ if col_doubt is not None and active_doubt is not None:
                     """
                     <div style="display:flex; align-items:center; gap:8px;">
                         <span style="font-size:1.15rem;">💭</span>
-                        <span style="font-weight:700; font-size:1.05rem; background: linear-gradient(135deg, #FF6B35, #FF8066); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;">Ask Doubt</span>
+                        <span style="font-weight:700; font-size:1.05rem; background: linear-gradient(135deg, var(--doubt-accent), var(--doubt-accent-2)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;">Ask Doubt</span>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
             with col_dh_close:
-                st.markdown('<div class="doubt-close-btn">', unsafe_allow_html=True)
                 if st.button("✕", key="close_doubt_panel_btn", help="Close doubt window"):
                     st.session_state["_active_doubt"] = None
                     st.rerun()
-                st.markdown('</div>', unsafe_allow_html=True)
 
         # Retrieve doubt messages from SQLite (original context d_prompt and d_resp preserved internally)
         doubt_messages = get_doubt_messages(user_id, thread_id, d_idx)
@@ -2032,9 +1392,9 @@ if col_doubt is not None and active_doubt is not None:
             if not doubt_messages:
                 st.markdown(
                     """
-                    <div style="text-align:center; padding:24px 10px; color:#9E8E84; font-size:12.5px;">
+                    <div style="text-align:center; padding:24px 10px; color:var(--text-secondary); font-size:12.5px;">
                         <div style="font-size:1.6rem; margin-bottom:6px;">🤔</div>
-                        <b>Ask a follow-up doubt</b><br>
+                        <b style="color:var(--text-primary);">Ask a follow-up doubt</b><br>
                         Have a question about this response? Ask below and get an instant clarification without affecting the main chat.
                     </div>
                     """,
@@ -2051,11 +1411,9 @@ if col_doubt is not None and active_doubt is not None:
         if doubt_messages:
             col_d_clear, _ = st.columns([0.45, 0.55])
             with col_d_clear:
-                st.markdown('<div class="msg-action-btn">', unsafe_allow_html=True)
                 if st.button("🗑️ Clear doubts", key=f"clear_doubt_hist_{d_idx}", help="Clear doubt conversation for this response"):
                     clear_doubt_messages(user_id, thread_id, d_idx)
                     st.rerun()
-                st.markdown('</div>', unsafe_allow_html=True)
 
         with st.container(key="doubt-panel-form", border=False):
             with st.form(key=f"doubt_form_{d_idx}", clear_on_submit=True):

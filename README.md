@@ -1,220 +1,474 @@
 <div align="center">
 
-# Multi-Agent AI Research Assistant
+# 🧠 Multi-Agent AI Research Assistant
 
-### An Agentic AI Research Intelligence Platform powered by LangGraph, FastAPI, React, Groq LPU, and FAISS
+**A production-oriented AI Research Intelligence Platform powered by LangGraph, FastAPI, React, FAISS RAG, and live academic/ecosystem discovery.**
 
-*Multi-Agent Routing · Deep Research Verification · Document & Image RAG · Global Floating Assistant · Contextual Ask Doubt · Live Academic, Global News, IndiaAI & Organization Intelligence*
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115.6-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-0.6.1-1C3C3C)](https://langchain-ai.github.io/langgraph/)
+[![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-6.0-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/React-18%20%2B%20Vite-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev)
-[![LangGraph](https://img.shields.io/badge/LangGraph-0.6.1-FF6B35?style=for-the-badge&logo=graphql&logoColor=white)](https://langchain-ai.github.io/langgraph/)
-[![Groq](https://img.shields.io/badge/Groq-LPU%20Inference-F55036?style=for-the-badge&logo=groq&logoColor=white)](https://groq.com)
-[![FAISS](https://img.shields.io/badge/FAISS-Vector%20Search-0064E1?style=for-the-badge&logo=meta&logoColor=white)](https://github.com/facebookresearch/faiss)
-[![SQLite](https://img.shields.io/badge/SQLite-Persistence-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://sqlite.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
+[Overview](#2-project-overview) • [Features](#4-key-features) • [Screenshots](#5-application-screenshots) • [Architecture](#6-system-architecture-diagram) • [Quick Start](#10-installation-instructions) • [API Docs](#14-api-documentation)
 
 </div>
 
 ---
 
-## Overview & Problem Statement
+## Table of Contents
 
-Standard single-prompt AI chatbots struggle with real research workflows: they hallucinate on current events, cannot query private multi-format documents with page citations, lose context when users ask follow-up clarifications, and lack structured research pipelines.
-
-**Multi-Agent AI Research Assistant** solves this by combining:
-1. **Intelligent LangGraph Supervisor Routing** across four specialized agents (**General**, **Research**, **RAG**, **Coding**) with live web-search fallback and source attribution.
-2. **4-Stage Multi-Agent Deep Research Pipeline** (**Planner → Academic/Web/RAG Collector → Critical Synthesizer → Verification Agent**) that audits claims against retrieved sources.
-3. **Global Floating Contextual Assistant + Independent Ask Doubt Window** available on every page, allowing users to clarify any AI response, paper, news story, or report without mutating the main conversation.
-4. **Automated Research Intelligence Feeds** covering **arXiv / OpenAlex / Semantic Scholar** papers, **Global AI News** (Official vs. Media), **India AI Discovery** (IndiaAI Mission, MeitY, PIB, BHASHINI), and **15 Tracked Organizations** (NASA, ISRO, ESA, OpenAI, Google DeepMind, Anthropic, NVIDIA, Microsoft Research, Meta AI, MIT, Stanford, CMU, Oxford, IISc, IITs).
-
----
-
-## Screenshots
-
-> Captured directly from the live **React + Vite + FastAPI** application in Headless Chrome.
-
-| | |
-|:---|:---|
-| **Homepage (Light Mode)** — Central composer, suggested prompts & workspace shortcuts | **Dark Mode** — Deep charcoal & violet theme with full contrast |
-| ![Homepage](docs/screenshots/homepage.png) | ![Dark Mode](docs/screenshots/dark-mode.png) |
-| **Main Universal Chat** — Streaming, AgentMode pills, Copy/Regenerate/Feedback & History | **Ask Doubt (Floating Window)** — Isolated clarification preserving the original answer |
-| ![Main Chat](docs/screenshots/chat-interface.png) | ![Ask Doubt](docs/screenshots/contextual-doubt-window.png) |
-| **Research Workspace** — Research Projects + 8 multi-agent workflows + PDF/MD export | **AI Intelligence Hub** — Papers (10+ categories), Global News, Models & Repos |
-| ![Research Workspace](docs/screenshots/research-workspace.png) | ![AI Intelligence Hub](docs/screenshots/ai-intelligence-hub.png) |
-| **India AI Discovery** — Official government schemes & floating contextual assistant | **Organization Intelligence** — 15 labs, space agencies & universities |
-| ![India AI Discovery](docs/screenshots/india-ai-discovery.png) | ![Organizations Tracker](docs/screenshots/organizations-tracker.png) |
-| **Global Floating Chat (Homepage)** — Persistent bottom-right page-aware assistant | **Mobile Responsive Layout** — Slide-out drawer & adaptive composer |
-| ![Floating Chat](docs/screenshots/floating-chat.png) | ![Mobile Layout](docs/screenshots/mobile-layout.png) |
+1. [Project Title & Tagline](#1-project-title--tagline)
+2. [Project Overview](#2-project-overview)
+3. [Problem Statement](#3-problem-statement)
+4. [Key Features](#4-key-features)
+5. [Application Screenshots](#5-application-screenshots)
+6. [System Architecture Diagram](#6-system-architecture-diagram)
+7. [LangGraph Multi-Agent Workflow](#7-langgraph-multi-agent-workflow)
+8. [Technology Stack](#8-technology-stack)
+9. [Project Folder Structure](#9-project-folder-structure)
+10. [Installation Instructions](#10-installation-instructions)
+11. [Environment Variables](#11-environment-variables)
+12. [How to Run the Application](#12-how-to-run-the-application)
+13. [Feature Explanations with Examples](#13-feature-explanations-with-examples)
+14. [API Documentation](#14-api-documentation)
+15. [Research Data Sources](#15-research-data-sources)
+16. [Testing Instructions](#16-testing-instructions)
+17. [Known Limitations](#17-known-limitations)
+18. [Future Scope](#18-future-scope)
+19. [License](#19-license)
+20. [Author Information](#20-author-information)
 
 ---
 
-## Architecture Diagram
+## 1. Project Title & Tagline
+
+**Multi-Agent AI Research Assistant** — *Multi-agent research orchestration, document RAG, structured paper analysis, and live AI ecosystem intelligence in a unified React + FastAPI workspace.*
+
+---
+
+## 2. Project Overview
+
+The **Multi-Agent AI Research Assistant** combines a ChatGPT/Claude-style conversational interface with specialized research tooling. Under the hood, a **LangGraph** supervisor routes user requests across dedicated agents—**General**, **Research**, **Document RAG**, and **Coding**—backed by SQLite conversation checkpointing, per-thread **FAISS** vector stores, and a multi-stage **Deep Research** pipeline (`Planner → Collector → Synthesizer → Verifier`).
+
+Alongside interactive chat, the platform includes:
+- A **Research Workspace** with 8 structured research workflows (Deep Research, Paper Analysis, Paper Comparison, Research Gap Finder, Literature Review, Research Idea Generator, Methodology Analyzer, Research Report Generator).
+- Live intelligence feeds across **arXiv**, **OpenAlex**, **Semantic Scholar**, **Hugging Face**, **GitHub**, AI news RSS feeds, and an **India AI Discovery** tracker.
+- **Organization Intelligence** tracking labs and ecosystems (OpenAI, Anthropic, Google DeepMind, Meta AI, NVIDIA, Microsoft, Hugging Face, Sarvam AI, Krutrim, AI4Bharat, and more).
+- A **Global Floating Chat** drawer and contextual **Ask AI / Ask Doubt** windows available across every page, plus **.MD / .PDF / .DOCX** report exports.
+
+---
+
+## 3. Problem Statement
+
+Modern AI engineers, students, and researchers typically juggle disconnected tools to do everyday research work:
+- General chatbots lack persistent document-grounded RAG, structured paper extraction, or verification against retrieved sources.
+- Academic search portals return raw paper lists without methodology breakdowns, cross-paper comparisons, or explicit vs. inferred gap separation.
+- Ecosystem tracking across arXiv preprints, open-source models, GitHub repositories, AI lab updates, and regional initiatives (such as IndiaAI) requires constant manual context switching.
+
+This project unifies **conversational AI, grounded document QA, structured multi-agent research pipelines, and live AI ecosystem tracking** into a single full-stack platform.
+
+---
+
+## 4. Key Features
+
+- **Supervisor-Routed Multi-Agent Chat**: Automatically routes queries to `general`, `research`, `rag`, or `coding` agents with SSE token/status streaming (`POST /api/chat/stream`), conversation persistence in SQLite, search, rename, delete, and file attachments.
+- **Multi-Stage Deep Research Pipeline**: Plans sub-questions, queries live web/academic search and uploaded FAISS RAG documents, synthesizes cited findings, and runs a verification pass (`agents/deep_research.py`).
+- **8 Structured Research Workspace Tools**: Deep Research, 18-point Paper Analysis, Paper Comparison matrix, Research Gap Finder, 11-section Literature Review, Research Idea Generator, Methodology Analyzer, and Research Report Generator.
+- **Document & Multimodal RAG**: Upload `.pdf`, `.txt`, `.md`, `.csv`, `.xlsx`, `.docx`, and images; extracts text and indexes chunks into per-thread **FAISS** vector stores using `sentence-transformers` (`all-MiniLM-L6-v2` by default).
+- **AI Intelligence Hub & Paper Analyzer**: Live aggregated feeds for research papers, AI news, Hugging Face trending models, and GitHub AI repositories, with one-click structured **Analyze** modal and **Ask AI** follow-ups.
+- **India AI Discovery & Organization Intelligence**: Dedicated views for sovereign AI initiatives (IndiaAI Mission, Bhashini, AIKosh, Sarvam AI, Krutrim, AI4Bharat) and global AI labs with live updates, repositories, and models.
+- **Global Floating Chat & Contextual Ask Doubt**: Persistent floating AI composer and slide-over **Ask AI** drawer that preserves page context (active paper, report, organization, or highlighted text) without losing your place.
+- **Library, Projects & Multi-Format Export**: Save reports to Research Projects, browse activity history, and export reports as **Markdown (`.md`)**, **PDF (`.pdf`)**, or **Word (`.docx`)**.
+- **Responsive UI with Light & Dark Themes**: Built with React 18, TypeScript, Tailwind CSS, Zustand, and Framer Motion.
+
+---
+
+## 5. Application Screenshots
+
+All screenshots below are captured directly from the live React + FastAPI application (`http://localhost:5173`).
+
+### Homepage & Universal AI Composer
+![Homepage](docs/screenshots/homepage.png)
+
+### Main AI Chat Interface (Streaming, Sidebar History & Routing)
+![Main Chat Interface](docs/screenshots/chat-interface.png)
+
+### Research Workspace (8 Specialized Multi-Agent Tools)
+![Research Workspace](docs/screenshots/research-workspace.png)
+
+### Deep Research Output & Verification
+![Deep Research](docs/screenshots/deep-research.png)
+
+### Paper Comparison Matrix (`BERT` vs `RoBERTa`)
+![Paper Comparison](docs/screenshots/paper-comparison.png)
+
+### AI Intelligence Hub (Papers, News, Models & Repositories)
+![AI Intelligence Hub](docs/screenshots/ai-intelligence-hub.png)
+
+### Structured Paper Analysis Modal
+![Paper Analysis Modal](docs/screenshots/paper-analysis.png)
+
+### India AI Discovery
+![India AI Discovery](docs/screenshots/india-ai-discovery.png)
+
+### Organization Intelligence Tracker
+![Organization Intelligence](docs/screenshots/organizations-tracker.png)
+
+### Global Floating Chat & Contextual Ask Doubt
+| Global Floating Chat | Contextual Ask Doubt |
+| :---: | :---: |
+| ![Global Floating Chat](docs/screenshots/floating-chat.png) | ![Contextual Ask Doubt](docs/screenshots/contextual-doubt-window.png) |
+
+### Dark Mode & Mobile Responsive Layout
+| Dark Mode | Mobile Layout |
+| :---: | :---: |
+| ![Dark Mode](docs/screenshots/dark-mode.png) | ![Mobile Layout](docs/screenshots/mobile-layout.png) |
+
+---
+
+## 6. System Architecture Diagram
+
+```mermaid
+flowchart TB
+    subgraph Client["React + Vite Frontend (web/ :5173)"]
+        UI["Pages: Home, Chat, Workspace, Intelligence,\nIndia AI, Organizations, Library, History, Settings"]
+        Overlay["Global Floating Chat & Contextual Ask Doubt Drawer"]
+        Store["Zustand State + SSE Stream Client"]
+        UI --- Overlay --> Store
+    end
+
+    subgraph API["FastAPI Backend (backend/ :8000)"]
+        Routers["9 API Routers:\nsystem, chat, conversations, doubt,\nworkspace, discovery, india, library, organizations"]
+        Export["Export Engine (.md / .pdf / .docx)"]
+        Scheduler["Background Feed Collector\n(Papers 6h | News 2h | IndiaAI 4h)"]
+    end
+
+    subgraph Orchestration["LangGraph Multi-Agent Orchestration (core/graph.py)"]
+        Sup["Supervisor Node\n(Query Classifier & Router)"]
+        Gen["General Agent"]
+        Res["Research Agent\n+ Synthesis Node"]
+        RAG["RAG Agent"]
+        Cod["Coding Agent"]
+        DR["Deep Research Pipeline\n(Plan → Collect → Synthesize → Verify)"]
+        Sup --> Gen & Res & RAG & Cod
+    end
+
+    subgraph Data["Tools, Storage & External Intelligence"]
+        LLM["Groq LLM API\n(langchain-groq)"]
+        FAISS["FAISS Vector Stores\n(HuggingFace Embeddings)"]
+        SQLite["SQLite Checkpointer & App DB\n(chatbot.db)"]
+        Search["DuckDuckGo Search + Trafilatura"]
+        Sources["arXiv | OpenAlex | Semantic Scholar\nHugging Face | GitHub | RSS Feeds"]
+    end
+
+    Store -- "HTTP / SSE (/api/*)" --> Routers
+    Routers --> Orchestration
+    Routers --> Export
+    Scheduler --> Sources
+    Orchestration --> LLM
+    Gen & Res & DR --> Search
+    RAG & DR --> FAISS
+    Routers & Orchestration --> SQLite
+    Routers --> Sources
+```
+
+---
+
+## 7. LangGraph Multi-Agent Workflow
+
+Conversation execution in [`core/graph.py`](core/graph.py) uses a compiled `StateGraph(AgentState)` with SQLite checkpointing (`chatbot.db`):
 
 ```mermaid
 flowchart LR
-    UI["React 18 + Vite + Tailwind SPA<br/>(Home, Chat, Workspace, Hub, IndiaAI, Orgs, Library, History)"]
-    FC["Global Floating Chat & Ask Doubt<br/>(PageContextInfo + Isolated FAISS)"]
-    API["FastAPI Backend (:8000)<br/>SSE Streaming · REST Routers · CORS/GZip"]
+    START((START)) --> SUP["supervisor_node\n(classifies query, sets next_agent)"]
+    SUP -->|"general"| GEN["general_node"]
+    GEN <-->|"tool calls"| GTOOLS["general_tools"]
+    GEN --> END1((END))
 
-    subgraph LG["LangGraph Multi-Agent Orchestration"]
-        SUP["Supervisor Router<br/>(Auto / Mode Override)"]
-        GEN["General Agent<br/>(Web Search + Calc)"]
-        RES["Research Agent<br/>(Multi-Provider Search + Synthesis)"]
-        RAG["RAG Agent<br/>(FAISS Page-Cited Retrieval)"]
-        COD["Coding Agent<br/>(Code Gen + Debug)"]
-        DR["Deep Research Pipeline<br/>Planner -> Collector -> Synthesizer -> Verifier"]
-    end
+    SUP -->|"research"| RES["research_node"]
+    RES <-->|"search / fetch tools"| RTOOLS["research_tools"]
+    RES -->|"ready to answer"| RSYN["research_synthesis_node"]
+    RSYN --> END2((END))
 
-    STORE["SQLite (chatbot.db)<br/>Checkpoints · Threads · Doubt · Projects · Reports · Feeds"]
-    FAISS["FAISS Vector Stores<br/>data/vector_stores/{user_id}/{thread_id}"]
-    EXT["External APIs & Feeds<br/>Groq LPU · DuckDuckGo · arXiv · OpenAlex · Semantic Scholar · RSS"]
+    SUP -->|"rag"| RAG["rag_node"]
+    RAG <-->|"vector retrieve"| RAGTOOLS["rag_tools"]
+    RAG --> END3((END))
 
-    UI <-->|"/api/* (SSE + JSON)"| API
-    FC <-->|"/api/doubt/*"| API
-    API --> SUP
-    API --> DR
-    SUP --> GEN & RES & RAG & COD
-    GEN & RES & DR --> EXT
-    RAG & DR --> FAISS
-    API <--> STORE
+    SUP -->|"coding"| COD["coding_node"]
+    COD <-->|"coding tools"| CTOOLS["coding_tools"]
+    COD --> END4((END))
 ```
 
----
-
-## Multi-Agent Workflow
-
-1. **Universal Chat (`core/graph.py`)**:
-   - The **Supervisor** (`agents/supervisor.py`) honors explicit `AgentMode` overrides (`auto | general | research | rag | coding`) or classifies the query using recent conversation context and thread document availability.
-   - **General Agent** handles knowledge, math (`calculator`), and quick factual lookups via `duckduckgo_search` with graceful fallback.
-   - **Research Agent** executes multi-provider web search (`tools/web_search.py`: DuckDuckGo → Google News RSS → Wikipedia → optional Tavily) and synthesizes cited answers.
-   - **RAG Agent** retrieves top-k passages from per-user, per-thread FAISS indexes (`tools/tools.py`) with filename and page citations.
-   - **Coding Agent** handles code generation, debugging, and complexity analysis.
-2. **Deep Research Pipeline (`agents/deep_research.py`)**:
-   - `planner_node` → `collector_node` (parallel arXiv/OpenAlex, Web Search, and optional FAISS RAG) → `synthesizer_node` → `verifier_node` (validates URLs against retrieved sources and appends a Verification Audit).
+In addition, **Deep Research** (`agents/deep_research.py`) runs a dedicated 4-step pipeline when invoked from `/workspace`:
+1. **Planner**: Decomposes the topic into focused research sub-questions.
+2. **Collector**: Gathers evidence across DuckDuckGo web/academic search and uploaded thread FAISS RAG documents.
+3. **Synthesizer**: Produces a structured report with inline citations and trade-off analysis.
+4. **Verifier**: Audits claims against retrieved sources to separate verified evidence from gaps.
 
 ---
 
-## Key Features
-
-- **ChatGPT / Claude-Style Interface**: Persistent collapsible sidebar with search, date-grouped threads (`Today`, `Yesterday`, `Previous 7 Days`, `Older`), **Pin/Unpin**, Rename, Delete, and Light/Dark themes.
-- **Global Floating Chat & Ask Doubt**: Fixed bottom-right assistant on every page that reads `PageContextInfo` (active paper, news item, IndiaAI scheme, organization, or report) and supports **Ask Doubt** without modifying the original AI answer.
-- **8 Research Workspace Workflows + Projects**: Deep Research, 18-point Paper Analysis, Multi-Paper Comparison, Research Gap Finder, Literature Review (APA/IEEE), Research Idea Generator, Methodology Analyzer, and Report Generator with **PDF / Markdown / DOCX** export (`core/export.py`).
-- **Document & Image Intelligence**: Upload PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, PY, IPYNB, JSON, ZIP, and PNG/JPG/WEBP images into isolated FAISS stores (with optional Groq Vision / Tesseract OCR fallback and honest metadata reporting when unavailable).
-- **Automated Intelligence Feeds**: Background scheduler (`tools/collector.py`) refreshes Papers (6h), Global AI News (2h), India AI Updates (4h), and 15 Organizations (6h) into SQLite + JSON cache.
-
----
-
-## Technology Stack
+## 8. Technology Stack
 
 | Layer | Technologies |
-|---|---|
-| **Frontend** | React 18, TypeScript, Vite 6, Tailwind CSS, Zustand, Framer Motion, Lucide React, ReactMarkdown, highlight.js |
-| **Backend** | FastAPI, Uvicorn, SSE-Starlette, Pydantic v2 |
-| **Multi-Agent & LLM** | LangGraph, LangChain Core, Groq LPU (`langchain-groq`), `openai/gpt-oss-20b` |
-| **RAG & Storage** | FAISS (`faiss-cpu`), HuggingFace `sentence-transformers/all-MiniLM-L6-v2`, SQLite (`chatbot.db`) |
-| **Data Collectors** | arXiv API, OpenAlex API, Semantic Scholar API, DuckDuckGo (`ddgs`), RSS (`TechCrunch`, `MIT TR`, `OpenAI`, `DeepMind`, `NVIDIA`, `Hugging Face`, `Google News`, `PIB/IndiaAI`) |
-| **Legacy UI (Preserved)** | Streamlit (`frontend/app.py`) |
+| :--- | :--- |
+| **Frontend** | React 18, TypeScript 5.7, Vite 6, Tailwind CSS 3.4, React Router 6, Zustand 5, Framer Motion 11, Lucide Icons, `react-markdown`, `remark-gfm`, `rehype-highlight` |
+| **Backend API** | FastAPI 0.115.6, Uvicorn, `sse-starlette` (Server-Sent Events), Pydantic, `python-multipart` |
+| **Agent Orchestration** | LangGraph 0.6.1, LangChain 0.3.27, `langgraph-checkpoint-sqlite`, `langchain-mcp-adapters` |
+| **LLM & Embeddings** | Groq (`langchain-groq`), HuggingFace `sentence-transformers` (`all-MiniLM-L6-v2` default), `langchain-huggingface` |
+| **RAG & Document Parsing** | `faiss-cpu`, `pypdf`, `python-docx`, `openpyxl`, `trafilatura` |
+| **Search & Feeds** | `ddgs` (DuckDuckGo), `httpx`, `requests`, arXiv API, OpenAlex API, Semantic Scholar API, GitHub API, Hugging Face Hub API |
+| **Exports & Storage** | SQLite (`chatbot.db`, `aiosqlite`), `reportlab` (PDF), `python-docx` (DOCX) |
 
 ---
 
-## Project Structure
+## 9. Project Folder Structure
 
 ```text
 multi-agent-AI-research-assistant/
-├── run_app.ps1                  # One-command Windows PowerShell launcher (FastAPI + React/Vite)
-├── stop_app.ps1                 # Safe shutdown script for launcher-started PIDs
-├── run.py                       # Legacy Streamlit + FastAPI launcher (:8501)
-├── agents/                      # LangGraph supervisor, specialist agents & deep_research.py
-├── backend/
-│   ├── main.py                  # FastAPI entry point + static SPA serving (web/dist)
-│   ├── schemas.py               # Pydantic request/response models
-│   └── routers/                 # chat, conversations, doubt, workspace, discovery, india, organizations, library, system
-├── core/                        # config, state, graph, memory, context, doubt, discovery, organizations, research_store, export
-├── tools/                       # tools.py (FAISS RAG, docs, images, calc, stock), web_search.py, collector.py, mcp_tools.py
-├── web/                         # React + Vite + Tailwind frontend (src/pages, components, hooks, store, lib)
-├── frontend/                    # Preserved legacy Streamlit UI
-├── docs/screenshots/            # Verified UI screenshots
-└── tests/                       # Pytest & evaluation tests
+├── agents/                     # Specialized LangGraph agents & pipelines
+│   ├── coding_agent.py         # Coding & technical debugging agent
+│   ├── deep_research.py        # 4-stage Plan → Collect → Synthesize → Verify pipeline
+│   ├── general_agent.py        # General assistant + date/time/web tool use
+│   ├── rag_agent.py            # Document-grounded FAISS retrieval agent
+│   ├── research_agent.py       # Academic/web research + synthesis node
+│   └── supervisor.py           # Query classifier & multi-agent router
+├── backend/                    # FastAPI server & REST/SSE endpoints
+│   ├── main.py                 # App entrypoint, CORS, routers, SPA serving
+│   ├── deps.py                 # User/workspace dependency helpers
+│   ├── schemas.py              # Pydantic request/response models
+│   └── routers/                # chat, conversations, discovery, doubt, india, library, organizations, system, workspace
+├── core/                       # Shared graph, state, persistence, RAG & intelligence services
+│   ├── config.py               # Environment configuration & model settings
+│   ├── context.py              # Thread/document context helpers
+│   ├── discovery.py            # arXiv, OpenAlex, Semantic Scholar, HF, GitHub & RSS aggregators
+│   ├── doubt.py                # Contextual Ask Doubt service
+│   ├── export.py               # .md, .pdf (reportlab), and .docx generators
+│   ├── graph.py                # Compiled LangGraph multi-agent workflow
+│   ├── memory.py               # SQLite checkpointer & thread state management
+│   ├── organizations.py        # AI organization profiles & live ecosystem updates
+│   ├── research_store.py       # Saved reports, projects, papers & activity log
+│   ├── state.py                # AgentState TypedDict definition
+│   └── style.py                # Shared system prompt styling
+├── tools/                      # Agent tools & background schedulers
+│   ├── collector.py            # Scheduled background feed collector
+│   ├── mcp_tools.py            # Optional MCP adapter loader
+│   ├── tools.py                # Document ingestion, FAISS indexing & agent toolkits
+│   └── web_search.py           # DuckDuckGo & web page extraction helpers
+├── web/                        # React + TypeScript + Vite frontend
+│   ├── package.json            # Frontend dependencies & scripts
+│   ├── vite.config.ts          # Dev server (:5173) & /api proxy to :8000
+│   └── src/
+│       ├── pages/              # HomePage, ChatPage, WorkspacePage, IntelligencePage, IndiaPage, OrganizationsPage, LibraryPage, HistoryPage, SettingsPage
+│       ├── components/         # chat/, common/, discovery/, layout/, ui/
+│       ├── hooks/              # Custom React hooks
+│       ├── lib/                # API client & helpers
+│       └── store/              # Zustand state stores
+├── tests/                      # Automated tests & search evaluation suite
+│   ├── test_response_style.py  # Unit tests for response formatting & style
+│   ├── eval_search.py          # Search evaluation runner
+│   └── eval_set.yaml           # Evaluation query cases
+├── docs/screenshots/           # Verified application screenshots for documentation
+├── run_app.ps1                 # One-command Windows launcher (FastAPI + React/Vite)
+├── stop_app.ps1                # Clean shutdown script for background processes
+├── requirements.txt            # Python backend & AI dependencies
+├── .env.example                # Environment variable template
+└── LICENSE                     # MIT License
 ```
 
 ---
 
-## Installation & Quick Start (Windows PowerShell)
+## 10. Installation Instructions
 
 ### Prerequisites
-- Python 3.10+
-- Node.js 18+ & npm
-- A free [Groq API Key](https://console.groq.com)
+- **Python 3.11+**
+- **Node.js 18+** and **npm**
+- A **Groq API Key** ([console.groq.com](https://console.groq.com/))
 
-### 1. First-Time Setup
-
-```powershell
-# Clone repository
+### 1. Clone the Repository
+```bash
 git clone https://github.com/rahulbicky/multi-agent-AI-research-assistant.git
 cd multi-agent-AI-research-assistant
+```
 
-# Python virtual environment & backend dependencies
+### 2. Set Up the Python Virtual Environment
+```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+```
 
-# Frontend dependencies
+### 3. Install Frontend Dependencies
+```powershell
 cd web
 npm install
 cd ..
-
-# Environment configuration
-Copy-Item .env.example .env
-# Edit .env and set GROQ_API_KEY=your_key_here
 ```
 
-### 2. One-Command Startup (`.\run_app.ps1`)
+### 4. Configure Environment Variables
+```powershell
+Copy-Item .env.example .env
+```
+Edit `.env` and set your `GROQ_API_KEY`.
+
+---
+
+## 11. Environment Variables
+
+Defined in [`.env.example`](.env.example):
+
+| Variable | Required | Default / Description |
+| :--- | :---: | :--- |
+| `GROQ_API_KEY` | **Yes** | Your Groq API key used by `langchain-groq`. |
+| `GROQ_MODEL` | No | Default: `openai/gpt-oss-20b`. |
+| `GROQ_TEMPERATURE` | No | Default: `0.2`. |
+| `GROQ_MAX_TOKENS` | No | Default: `1500`. |
+| `EMBEDDING_MODEL` | No | Default: `sentence-transformers/all-MiniLM-L6-v2`. |
+| `VECTOR_STORE_DIR` | No | Directory for per-thread FAISS indexes (`data/vector_stores`). |
+| `SQLITE_DB_PATH` | No | SQLite database path (defaults to `chatbot.db`). |
+| `CHUNK_SIZE` | No | Document chunk size (`1000`). |
+| `CHUNK_OVERLAP` | No | Document chunk overlap (`200`). |
+| `MAX_HISTORY_MESSAGES` | No | Trimmed conversation window (`20`). |
+| `SEARCH_MAX_RESULTS` | No | Max web/academic search results per query (`5`). |
+| `MCP_SERVER_URL` | No | Optional MCP server endpoint (`http://127.0.0.1:8000/mcp`). |
+| `MCP_ENABLED` | No | Enable/disable MCP tool loading (`true` / `false`). |
+| `GITHUB_TOKEN` | No | Optional GitHub PAT for higher API rate limits in discovery feeds. |
+| `OPENALEX_EMAIL` | No | Optional polite-pool email for OpenAlex API requests. |
+| `SEMANTIC_SCHOLAR_API_KEY` | No | Optional API key for Semantic Scholar higher rate limits. |
+
+---
+
+## 12. How to Run the Application
+
+### Windows One-Command Launcher (Recommended)
+
+Start both the FastAPI backend (`http://127.0.0.1:8000`) and React + Vite frontend (`http://localhost:5173`):
 
 ```powershell
 .\run_app.ps1
 ```
 
-- Starts **FastAPI** at `http://127.0.0.1:8000` (Swagger docs at `http://127.0.0.1:8000/docs`)
-- Starts **React + Vite** at `http://localhost:5173` (proxying `/api` → `:8000`)
-- Waits for health checks and opens the browser automatically
-- Press `Ctrl+C` (or run `.\stop_app.ps1` when launched with `.\run_app.ps1 -Detached`) to stop safely.
+Useful launcher flags:
+- `.\run_app.ps1 -Detached` — Start both servers in the background and return the shell prompt.
+- `.\run_app.ps1 -NoBrowser` — Start servers without automatically opening the browser.
+- `.\stop_app.ps1` — Stop both background processes cleanly.
 
-*(Legacy Streamlit UI remains available via `python run.py` on port `8501`.)*
+### Manual Startup (Two Terminals)
 
----
+**Terminal 1 — FastAPI Backend:**
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+```
 
-## Environment Variables
+**Terminal 2 — React + Vite Frontend:**
+```powershell
+cd web
+npm run dev
+```
 
-| Variable | Required | Default | Purpose |
-|---|---|---|---|
-| `GROQ_API_KEY` | Yes | `""` | Groq API key for LLM inference |
-| `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Default Groq chat/agent model |
-| `GROQ_VISION_MODEL` | No | `""` | Optional vision-capable Groq model for image analysis |
-| `TAVILY_API_KEY` | No | `""` | Optional Tavily fallback for web search |
-| `SEMANTIC_SCHOLAR_API_KEY` | No | `""` | Optional higher rate limits for Semantic Scholar |
-| `ALPHAVANTAGE_API_KEY` | No | `""` | Optional stock price tool |
-| `DB_PATH` | No | `chatbot.db` | SQLite database path |
-| `VECTOR_STORE_DIR` | No | `data/vector_stores` | Isolated FAISS index directory |
+Access the app at **http://localhost:5173** and interactive Swagger API docs at **http://127.0.0.1:8000/docs**.
 
 ---
 
-## API Overview
+## 13. Feature Explanations with Examples
 
-- **Chat & Streaming**: `POST /api/chat/stream`, `POST /api/chat/regenerate`, `POST /api/chat/edit`, `POST /api/chat/stop`, `POST /api/chat/feedback`
-- **Conversations**: `GET /api/conversations`, `GET /api/conversations/{thread_id}/messages`, `POST /api/conversations/{thread_id}/rename`, `DELETE /api/conversations/{thread_id}`, `GET /api/conversations/{thread_id}/export`
-- **Floating Chat & Ask Doubt**: `POST /api/doubt/answer`, `POST /api/doubt/contextual`, `GET /api/doubt/{thread_id}/{message_index}`, `DELETE /api/doubt/{thread_id}/{message_index}`
-- **Workspace & Projects**: `GET /api/workspace/tools`, `POST /api/workspace/run`, `GET/POST /api/workspace/projects`, `PATCH/DELETE /api/workspace/projects/{project_id}`
-- **Discovery & Organizations**: `GET /api/discovery/papers`, `GET /api/discovery/news`, `GET /api/discovery/models`, `GET /api/discovery/github`, `POST /api/discovery/analyze`, `GET /api/india/ecosystem`, `GET /api/india/updates`, `GET /api/organizations`, `GET /api/organizations/{org_id}`, `POST /api/organizations/refresh`
-- **Library & Export**: `GET/POST /api/library/items`, `GET /api/library/reports`, `GET /api/library/reports/{report_id}/export?fmt=md|pdf|docx`, `POST /api/library/documents/upload`
-- **Health**: `GET /api/health`, `GET /api/ready`
+### 1. Universal AI Chat + Document RAG (`/chat`)
+- **Example**: Upload a PDF paper or `.docx` report via the paperclip button, then ask *"Summarize the evaluation methodology and list any reported limitations."*
+- The **Supervisor** detects active thread documents and routes to the **RAG Agent**, which queries the thread's FAISS index and responds with grounded citations.
+
+### 2. Deep Research (`/workspace` → Deep Research)
+- **Example**: Enter `"Agentic RAG with verification"` and click **Run & Save Report**.
+- The **Deep Research** pipeline breaks the topic into sub-questions, pulls web/academic results, synthesizes a structured brief with trade-offs, runs verification, and saves the report to your **Research Library**.
+
+### 3. Paper Comparison (`/workspace` → Paper Comparison)
+- **Example**: Primary = `BERT`, Secondary = `RoBERTa`.
+- Generates a structured comparison matrix covering Research Problem, Objectives, Methodology, Model Architecture, Datasets, Evaluation Metrics, Results, Limitations, and Research Progression.
+
+### 4. AI Intelligence Hub & One-Click Paper Analysis (`/intelligence`)
+- Browse live papers from arXiv, OpenAlex, and Semantic Scholar alongside trending Hugging Face models, GitHub repositories, and AI news.
+- Click **Analyze** on any paper to inspect Problem, Methodology, Datasets, and Related Areas, or click **Ask AI** to open a contextual doubt drawer pre-loaded with that paper.
+
+### 5. India AI Discovery & Organization Intelligence (`/india`, `/organizations`)
+- Explore India's AI ecosystem (IndiaAI Mission, Bhashini, AIKosh, Sarvam AI, Krutrim, AI4Bharat) or inspect global AI labs with filtered news, papers, repositories, and models.
 
 ---
 
-## Known Limitations & Future Scope
+## 14. API Documentation
 
-- **Image Understanding**: Requires a vision-capable model enabled on `GROQ_API_KEY` (`GROQ_VISION_MODEL`) or local Tesseract OCR (`pytesseract`); otherwise only image metadata is extracted.
-- **Groq On-Demand TPM**: Rapid consecutive multi-source research queries on the free-tier `8,000 TPM` limit can trigger transient `429` retry delays.
-- **Background Scheduler**: The in-process collector thread runs while FastAPI is alive; production deployments should also schedule `python -m tools.collector --once` via cron/Task Scheduler.
-- **Future Scope**: Multi-user OAuth authentication, live BibTeX import/export, and dedicated WebSocket/Redis pub-sub for distributed background workers.
+The FastAPI backend exposes interactive OpenAPI docs at **`/docs`** and mounts 9 modular routers under `/api`:
+
+| Router Prefix | Key Endpoints | Purpose |
+| :--- | :--- | :--- |
+| `/api` | `GET /api/health`, `GET /api/ready`, `GET /api/system/status` | Health checks, model/backend status, system config |
+| `/api/chat` | `POST /api/chat/stream`, `POST /api/chat/upload`, `GET /api/chat/documents` | SSE streaming multi-agent chat & FAISS document ingestion |
+| `/api/conversations` | `GET /api/conversations`, `POST /api/conversations`, `GET/PATCH/DELETE /api/conversations/{id}` | Conversation CRUD, search & message history |
+| `/api/doubt` | `POST /api/doubt/ask` | Contextual Ask Doubt with page/selection context |
+| `/api/workspace` | `GET /api/workspace/tools`, `POST /api/workspace/run`, `/api/workspace/projects` | 8 research workflows + Research Projects CRUD |
+| `/api/discovery` | `GET /api/discovery/feed`, `POST /api/discovery/analyze`, `POST /api/discovery/refresh` | Unified research feeds & structured paper analysis |
+| `/api/india` | `GET /api/india/feed` | Curated + live India AI ecosystem feed |
+| `/api/organizations` | `GET /api/organizations`, `GET /api/organizations/{id}` | Tracked AI labs, models, papers & repositories |
+| `/api/library` | `GET /api/library/reports`, `GET /api/library/export/{id}` | Saved reports, activity history & `.md`/`.pdf`/`.docx` export |
+
+---
+
+## 15. Research Data Sources
+
+Live discovery and research workflows integrate with the following public sources:
+- **Academic Papers**: [arXiv API](https://export.arxiv.org/api/query), [OpenAlex API](https://api.openalex.org/works), [Semantic Scholar Graph API](https://api.semanticscholar.org/graph/v1/paper/search)
+- **Models & Open Source**: [Hugging Face Hub API](https://huggingface.co/api/models), [GitHub Search API](https://api.github.com/search/repositories)
+- **AI News & Blogs (RSS)**: TechCrunch AI, MIT Technology Review, OpenAI News, Google AI Blog, Hugging Face Blog, Google News AI search feed
+- **Web Search & Extraction**: DuckDuckGo (`ddgs`) + `trafilatura`
+- **India AI Ecosystem**: Official portal references including [indiaai.gov.in](https://indiaai.gov.in), [bhashini.gov.in](https://bhashini.gov.in), [meity.gov.in](https://www.meity.gov.in), [cdac.in](https://www.cdac.in), and [pib.gov.in](https://www.pib.gov.in)
+
+---
+
+## 16. Testing Instructions
+
+### Backend Unit Tests
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/test_response_style.py -v
+```
+
+### Search & Routing Evaluation
+```powershell
+.\.venv\Scripts\python.exe tests/eval_search.py
+```
+
+### Frontend TypeScript & Production Build Check
+```powershell
+cd web
+npm run typecheck
+npm run build
+```
+
+---
+
+## 17. Known Limitations
+
+- **Groq On-Demand Rate Limits**: Under the default Groq `openai/gpt-oss-20b` tier (`8,000 TPM`), heavy back-to-back Deep Research or multi-tool synthesis calls can occasionally trigger transient rate-limit or `tool_use_failed` errors.
+- **External API Rate Limits**: Unauthenticated requests to GitHub, Semantic Scholar, or DuckDuckGo may be throttled under heavy refresh intervals; adding optional API tokens in `.env` improves reliability.
+- **Single-User Local Persistence**: State is stored locally in `chatbot.db` (SQLite) and `data/vector_stores/` (FAISS) without multi-tenant authentication.
+
+---
+
+## 18. Future Scope
+
+- Multi-provider LLM fallback (Groq + OpenAI / Anthropic / local Ollama) with automatic rate-limit failover.
+- Multi-user authentication and cloud-backed vector storage (pgvector / Qdrant).
+- Automated citation graph visualization and BibTeX library export.
+- Streaming sub-step progress events inside the Research Workspace Deep Research view.
+
+---
+
+## 19. License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+
+---
+
+## 20. Author Information
+
+- **Author**: Rahul Kumar ([@rahulbicky](https://github.com/rahulbicky))
+- **Repository**: [github.com/rahulbicky/multi-agent-AI-research-assistant](https://github.com/rahulbicky/multi-agent-AI-research-assistant)

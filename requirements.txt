@@ -29,9 +29,6 @@ ddgs
 httpx
 trafilatura
 
-# ── Frontend ─────────────────────────────────────────────────────────────────
-streamlit==1.47.1
-
 # ── Backend API (FastAPI + React SPA) ────────────────────────────────────────
 fastapi==0.115.6
 uvicorn[standard]==0.34.0

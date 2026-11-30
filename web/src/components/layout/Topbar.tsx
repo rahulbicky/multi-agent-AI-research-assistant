@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from "react-router-dom";
-import { Bell, Menu, Moon, Plus, Sun } from "lucide-react";
+import { ArrowLeft, Bell, Menu, Moon, Plus, Sun } from "lucide-react";
 import * as React from "react";
 import { systemApi } from "@/lib/api";
 import type { Notification } from "@/lib/types";
@@ -104,11 +104,29 @@ export function Topbar() {
   const { theme, toggleTheme, setMobileNav } = useUI();
   const title = TITLES[location.pathname] || (location.pathname.startsWith("/chat") ? "AI Chat" : "AI Research Platform");
 
+  const isHome = location.pathname === "/";
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate("/");
+  };
+
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-background/70 px-4 backdrop-blur-xl">
       <button className="rounded-md p-2 text-muted-foreground hover:bg-muted md:hidden" onClick={() => setMobileNav(true)} aria-label="Menu">
         <Menu className="h-5 w-5" />
       </button>
+      {!isHome && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={goBack}
+          aria-label="Back"
+          title="Go back"
+          className="h-8 w-8 shrink-0"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Button>
+      )}
       <h1 className="flex-1 truncate text-base font-semibold sm:text-lg">{title}</h1>
       <div className="flex items-center gap-1">
         <NotificationsBell />

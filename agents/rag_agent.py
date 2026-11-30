@@ -23,6 +23,7 @@ from langgraph.prebuilt import ToolNode
 from core.config import settings
 from core.context import trim_history
 from core.state import AgentState
+from core.style import with_style
 from tools.tools import RAG_TOOLS, get_retriever
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ Keep your response brief and friendly.
 
 _rag_llm = ChatGroq(
     model=settings.groq_model,
-    temperature=0,
+    temperature=0.15,
     api_key=settings.groq_api_key,
 ).bind_tools(RAG_TOOLS)
 
@@ -107,12 +108,12 @@ def rag_node(state: AgentState) -> AgentState:
     if not has_doc:
         # No document — politely redirect
         messages = [
-            SystemMessage(content=RAG_NO_DOCUMENT_PROMPT),
+            SystemMessage(content=with_style(RAG_NO_DOCUMENT_PROMPT)),
             *trim_history(state["messages"]),
         ]
         llm = ChatGroq(
             model=settings.groq_model,
-            temperature=0.2,
+            temperature=0.3,
             api_key=settings.groq_api_key,
         )
         try:
@@ -127,7 +128,7 @@ def rag_node(state: AgentState) -> AgentState:
     # Document available — run RAG with tool calling
     system = SystemMessage(
         content=(
-            RAG_SYSTEM_PROMPT
+            with_style(RAG_SYSTEM_PROMPT)
             + f"\n\nFor this conversation: user_id='{user_id}', thread_id='{thread_id}'."
             + "\nWhen calling rag_tool, pass these values as the user_id and thread_id arguments."
         )

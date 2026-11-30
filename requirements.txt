@@ -18,13 +18,25 @@ faiss-cpu
 
 # ── Document loading ─────────────────────────────────────────────────────────
 pypdf
+openpyxl
+
+# ── Optional: PDF/DOCX export (graceful fallback if missing) ─────────────────
+reportlab
+python-docx
 
 # ── Web search (no API key) ──────────────────────────────────────────────────
-duckduckgo-search
 ddgs
+httpx
+trafilatura
 
 # ── Frontend ─────────────────────────────────────────────────────────────────
 streamlit==1.47.1
+
+# ── Backend API (FastAPI + React SPA) ────────────────────────────────────────
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sse-starlette==2.1.3
+python-multipart==0.0.20
 
 # ── Config ───────────────────────────────────────────────────────────────────
 python-dotenv==1.1.1

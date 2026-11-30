@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ddgs import DDGS
+from tools.web_search import web_search as _web_search
 import requests
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader
@@ -444,6 +444,375 @@ def _extract_md(file_bytes: bytes, filename: str) -> List[Document]:
     ]
 
 
+# ---------------------------------------------------------------------------
+# Multi-Format Ingestion — categories, limits & extractors
+#   Documents:      pdf, docx
+#   Images:         jpg, jpeg, png, webp, bmp, gif, tiff  (OCR when available)
+#   Spreadsheets:   csv, xlsx
+#   Presentations:  pptx
+#   Data / code:    txt, md, json, py, ipynb, html, xml, sql, log, yaml, ...
+#   Archives:       zip (validated, non-executable members only)
+# ---------------------------------------------------------------------------
+
+MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_IMAGE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
+MAX_ARCHIVE_MEMBERS = 200
+MAX_ARCHIVE_TOTAL_BYTES = 100 * 1024 * 1024  # 100 MB uncompressed
+
+TEXT_EXTS = {
+    "txt", "md", "markdown", "json", "py", "ipynb", "html", "htm", "xml",
+    "sql", "log", "yaml", "yml", "ini", "cfg", "toml", "js", "ts", "tsx",
+    "jsx", "java", "c", "cpp", "h", "hpp", "rs", "go", "rb", "sh", "r",
+    "css", "scss", "swift", "kt", "php", "pl", "lua", "vue", "srt", "vtt",
+}
+DOC_EXTS = {"pdf", "docx"}
+IMAGE_EXTS = {"jpg", "jpeg", "png", "webp", "bmp", "gif", "tiff", "tif"}
+SHEET_EXTS = {"csv", "xlsx"}
+PRESENT_EXTS = {"pptx"}
+ARCHIVE_EXTS = {"zip"}
+SUPPORTED_EXTS = TEXT_EXTS | DOC_EXTS | IMAGE_EXTS | SHEET_EXTS | PRESENT_EXTS | ARCHIVE_EXTS
+
+# Never ingest these (executables / binaries) even inside archives.
+BLOCKED_EXTS = {
+    "exe", "dll", "so", "dylib", "bat", "cmd", "com", "msi", "scr", "ps1",
+    "sh", "bin", "jar", "apk", "app", "deb", "rpm",
+}
+
+
+def _decode_bytes(file_bytes: bytes) -> str:
+    for enc in ("utf-8", "utf-8-sig", "latin-1", "cp1252"):
+        try:
+            return file_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return file_bytes.decode("utf-8", errors="replace")
+
+
+def _doc_from_text(text: str, filename: str, doc_type: str) -> List[Document]:
+    clean = text.strip()
+    if not clean:
+        raise ValueError(f"'{filename}' appears empty — no text content found.")
+    return [Document(page_content=clean, metadata={"source": filename, "doc_type": doc_type, "page": None})]
+
+
+def _extract_text_like(file_bytes: bytes, filename: str, doc_type: str = "txt") -> List[Document]:
+    return _doc_from_text(_decode_bytes(file_bytes), filename, doc_type)
+
+
+def _extract_ipynb(file_bytes: bytes, filename: str) -> List[Document]:
+    """Parse a Jupyter notebook, concatenating markdown + code cell sources."""
+    try:
+        nb = json.loads(_decode_bytes(file_bytes))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"'{filename}' is not valid notebook JSON: {exc}") from exc
+    parts: List[str] = []
+    for cell in nb.get("cells", []):
+        src = cell.get("source", "")
+        if isinstance(src, list):
+            src = "".join(src)
+        src = src.strip()
+        if not src:
+            continue
+        if cell.get("cell_type") == "markdown":
+            parts.append(src)
+        else:
+            parts.append(f"```\n{src}\n```")
+    return _doc_from_text("\n\n".join(parts), filename, "ipynb")
+
+
+def _extract_csv(file_bytes: bytes, filename: str) -> List[Document]:
+    """Summarise a CSV: shape, columns, dtypes and a sample of rows."""
+    try:
+        import pandas as pd
+
+        df = pd.read_csv(io.BytesIO(file_bytes))
+    except ImportError:
+        return _extract_text_like(file_bytes, filename, "csv")
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"Could not parse CSV '{filename}': {exc}") from exc
+
+    lines = [f"Dataset: {filename}", f"Rows: {len(df)}", f"Columns: {len(df.columns)}"]
+    lines.append("Columns: " + ", ".join(str(c) for c in df.columns))
+    lines.append("Dtypes: " + ", ".join(f"{c}={t}" for c, t in df.dtypes.astype(str).items()))
+    try:
+        sample = df.head(20).to_csv(index=False)
+        lines.append("Sample rows:\n" + sample)
+    except Exception:  # noqa: BLE001
+        pass
+    return _doc_from_text("\n".join(lines), filename, "csv")
+
+
+def _extract_xlsx(file_bytes: bytes, filename: str) -> List[Document]:
+    """Read every worksheet of an .xlsx workbook into a text sheet summary."""
+    try:
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
+    except ImportError:
+        raise ValueError(
+            f"Excel support requires the 'openpyxl' package. Install it with: pip install openpyxl"
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"Could not read workbook '{filename}': {exc}") from exc
+
+    docs: List[Document] = []
+    for ws in wb.worksheets:
+        rows = list(ws.iter_rows(values_only=True))
+        if not rows:
+            continue
+        header = [str(c) if c is not None else "" for c in rows[0]]
+        body = [header]
+        for r in rows[1:21]:
+            body.append(["" if c is None else str(c) for c in r])
+        text = f"Worksheet: {ws.title}\nRows: {ws.max_row} Cols: {ws.max_column}\n" + "\n".join(
+            " | ".join(r) for r in body
+        )
+        docs.append(Document(page_content=text, metadata={"source": filename, "doc_type": "xlsx", "sheet": ws.title, "page": None}))
+    if not docs:
+        raise ValueError(f"'{filename}' has no readable worksheets.")
+    return docs
+
+
+def _extract_pptx(file_bytes: bytes, filename: str) -> List[Document]:
+    """Extract slide text from a .pptx by reading each slide's XML (no extra deps)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+            slide_names = sorted(
+                (n for n in zf.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)),
+                key=lambda n: int(re.search(r"(\d+)", n).group(1)),
+            )
+            if not slide_names:
+                raise ValueError(f"'{filename}' does not contain any slides.")
+            a_ns = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+            docs: List[Document] = []
+            for idx, name in enumerate(slide_names, start=1):
+                root = ET.fromstring(zf.read(name))
+                texts = [t.text for t in root.iter(f"{a_ns}t") if t.text and t.text.strip()]
+                if texts:
+                    docs.append(
+                        Document(
+                            page_content=f"Slide {idx}:\n" + "\n".join(texts),
+                            metadata={"source": filename, "doc_type": "pptx", "slide": idx, "page": None},
+                        )
+                    )
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Could not read '{filename}'. It is not a valid .pptx file.") from exc
+    if not docs:
+        raise ValueError(f"'{filename}' has no extractable slide text.")
+    return docs
+
+
+def _ocr_image(file_bytes: bytes) -> Optional[str]:
+    """Best-effort OCR. Returns text, or None when OCR is unavailable."""
+    try:
+        import pytesseract
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(file_bytes))
+        return pytesseract.image_to_string(img)
+    except Exception:  # noqa: BLE001 — OCR is optional
+        return None
+
+
+def _vision_describe_image(file_bytes: bytes, mime_type: str = "image/png") -> Optional[str]:
+    """
+    Best-effort image understanding via a vision-capable Groq model if available
+    on the configured API key (or configured via GROQ_VISION_MODEL).
+    Returns None if no vision-capable model is available.
+    """
+    api_key = getattr(settings, "groq_api_key", "")
+    if not api_key:
+        return None
+
+    candidate_models: List[str] = []
+    env_vision = os.getenv("GROQ_VISION_MODEL", "").strip()
+    if env_vision:
+        candidate_models.append(env_vision)
+
+    try:
+        resp = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=5,
+        )
+        if resp.status_code == 200:
+            available = {m.get("id", "") for m in resp.json().get("data", [])}
+            for known in (
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+                "meta-llama/llama-4-maverick-17b-128e-instruct",
+                "llama-3.2-90b-vision-preview",
+                "llama-3.2-11b-vision-preview",
+            ):
+                if known in available and known not in candidate_models:
+                    candidate_models.append(known)
+    except Exception:
+        pass
+
+    if not candidate_models:
+        return None
+
+    import base64
+    b64 = base64.b64encode(file_bytes).decode("ascii")
+    data_url = f"data:{mime_type};base64,{b64}"
+
+    for model_id in candidate_models:
+        try:
+            r = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": model_id,
+                    "temperature": 0.2,
+                    "max_tokens": 700,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        "Describe this image in detail for a research assistant: "
+                                        "identify objects, charts/diagrams, layout, colors, and "
+                                        "transcribe any visible text accurately."
+                                    ),
+                                },
+                                {"type": "image_url", "image_url": {"url": data_url}},
+                            ],
+                        }
+                    ],
+                },
+                timeout=20,
+            )
+            if r.status_code == 200:
+                choices = r.json().get("choices", [])
+                if choices:
+                    text = (choices[0].get("message", {}).get("content") or "").strip()
+                    if text:
+                        return f"[Vision model: {model_id}]\n{text}"
+        except Exception as exc:
+            logger.warning("Vision model %s failed: %s", model_id, exc)
+    return None
+
+
+def _extract_image(file_bytes: bytes, filename: str) -> List[Document]:
+    """Validate an image, run vision model (if available) + OCR (if available) + metadata."""
+    if len(file_bytes) > MAX_IMAGE_SIZE_BYTES:
+        raise ValueError(f"Image '{filename}' exceeds the {MAX_IMAGE_SIZE_BYTES // (1024*1024)}MB limit.")
+    try:
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(file_bytes))
+        img.verify()
+        img = Image.open(io.BytesIO(file_bytes))
+        width, height = img.size
+        fmt = (img.format or "").lower()
+        mode = img.mode
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"Could not read image '{filename}': {exc}") from exc
+
+    mime_map = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}
+    mime_type = mime_map.get(fmt, "image/png")
+
+    sections: List[str] = [f"Image: {filename} ({width}x{height}, {fmt}, mode={mode})"]
+    vision_desc = _vision_describe_image(file_bytes, mime_type=mime_type)
+    if vision_desc:
+        sections.append(f"Visual Analysis:\n{vision_desc}")
+
+    ocr_text = _ocr_image(file_bytes)
+    if ocr_text and ocr_text.strip():
+        sections.append(f"OCR Text:\n{ocr_text.strip()}")
+
+    if not vision_desc and not (ocr_text and ocr_text.strip()):
+        sections.append(
+            "Note: No vision-capable model is currently available on the configured Groq account "
+            "and local Tesseract OCR is not installed, so only image file metadata could be extracted."
+        )
+
+    content = "\n\n".join(sections)
+    return [
+        Document(
+            page_content=content,
+            metadata={
+                "source": filename,
+                "doc_type": "image",
+                "width": width,
+                "height": height,
+                "format": fmt,
+                "vision_analyzed": bool(vision_desc),
+                "ocr_extracted": bool(ocr_text and ocr_text.strip()),
+                "page": None,
+            },
+        )
+    ]
+
+
+def _validate_and_extract_zip(file_bytes: bytes, filename: str, user_id: str, thread_id: str, _depth: int = 0) -> List[Document]:
+    """Safely extract a ZIP and ingest supported, non-executable members."""
+    if _depth > 2:
+        raise ValueError("Nested archives are too deep (max 2 levels).")
+    docs: List[Document] = []
+    total = 0
+    members = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_ARCHIVE_MEMBERS:
+                raise ValueError(f"Archive '{filename}' has too many files (>{MAX_ARCHIVE_MEMBERS}).")
+            for info in infos:
+                if info.is_dir():
+                    continue
+                name = info.filename
+                # Reject path traversal / absolute paths
+                if name.startswith("/") or ".." in name.replace("\\", "/").split("/"):
+                    raise ValueError(f"Archive '{filename}' contains an unsafe path: {name}")
+                ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+                if ext in BLOCKED_EXTS:
+                    raise ValueError(f"Archive '{filename}' contains a blocked executable: {name}")
+                if ext not in SUPPORTED_EXTS:
+                    continue
+                total += info.file_size
+                if total > MAX_ARCHIVE_TOTAL_BYTES:
+                    raise ValueError(f"Archive '{filename}' expands beyond the {MAX_ARCHIVE_TOTAL_BYTES // (1024*1024)}MB limit.")
+                members += 1
+                inner = zf.read(info)
+                inner_name = f"{filename}::{name}"
+                try:
+                    if ext == "zip":
+                        docs.extend(_validate_and_extract_zip(inner, inner_name, user_id, thread_id, _depth + 1))
+                    else:
+                        docs.extend(_ingest_bytes(inner, inner_name, ext))
+                except ValueError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Skipping archive member '%s': %s", inner_name, exc)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Could not read archive '{filename}': not a valid ZIP.") from exc
+    if members == 0 and not docs:
+        raise ValueError(f"Archive '{filename}' contained no supported files.")
+    return docs
+
+
+def _ingest_bytes(file_bytes: bytes, filename: str, ext: str) -> List[Document]:
+    """Dispatch a single file (already validated ext) to the right extractor."""
+    if ext == "pdf":
+        return _extract_pdf(file_bytes, filename)
+    if ext == "docx":
+        return _extract_docx(file_bytes, filename)
+    if ext in IMAGE_EXTS:
+        return _extract_image(file_bytes, filename)
+    if ext == "csv":
+        return _extract_csv(file_bytes, filename)
+    if ext == "xlsx":
+        return _extract_xlsx(file_bytes, filename)
+    if ext in PRESENT_EXTS:
+        return _extract_pptx(file_bytes, filename)
+    if ext == "ipynb":
+        return _extract_ipynb(file_bytes, filename)
+    if ext in TEXT_EXTS:
+        return _extract_text_like(file_bytes, filename, ext)
+    raise ValueError(f"Unsupported file format '.{ext}' for '{filename}'.")
+
+
 def ingest_document(
     file_bytes: bytes,
     user_id: str,
@@ -468,13 +837,19 @@ def ingest_document(
 
     target_filename = (filename or "document.txt").strip()
     ext = target_filename.rsplit(".", 1)[-1].lower() if "." in target_filename else ""
-    if ext not in ("pdf", "docx", "txt", "md", "markdown"):
-        raise ValueError(
-            f"Unsupported file format '.{ext}' for '{target_filename}'. "
-            "Supported formats: .pdf, .docx, .txt, .md"
-        )
     if ext == "markdown":
         ext = "md"
+    if ext not in SUPPORTED_EXTS:
+        raise ValueError(
+            f"Unsupported file format '.{ext}' for '{target_filename}'. Supported: "
+            "documents (pdf, docx), images (jpg, png, webp…), spreadsheets (csv, xlsx), "
+            "presentations (pptx), data/code (txt, md, json, py, ipynb, html, xml, sql…), "
+            "archives (zip)."
+        )
+    if ext in IMAGE_EXTS and len(file_bytes) > MAX_IMAGE_SIZE_BYTES:
+        raise ValueError(
+            f"Image '{target_filename}' exceeds the {MAX_IMAGE_SIZE_BYTES // (1024*1024)}MB limit."
+        )
 
     key = _composite(user_id, thread_id)
     file_hash = hashlib.sha256(file_bytes).hexdigest()
@@ -497,16 +872,10 @@ def ingest_document(
     embeddings = get_embeddings()
 
     # ── Step 1: Extract Document objects based on file type ──
-    if ext == "pdf":
-        docs = _extract_pdf(file_bytes, target_filename)
-    elif ext == "docx":
-        docs = _extract_docx(file_bytes, target_filename)
-    elif ext == "txt":
-        docs = _extract_txt(file_bytes, target_filename)
-    elif ext == "md":
-        docs = _extract_md(file_bytes, target_filename)
+    if ext in ARCHIVE_EXTS:
+        docs = _validate_and_extract_zip(file_bytes, target_filename, user_id, thread_id)
     else:
-        raise ValueError(f"Unsupported document format: {ext}")
+        docs = _ingest_bytes(file_bytes, target_filename, ext)
 
     # ── Step 2: Split into chunks ──
     splitter = RecursiveCharacterTextSplitter(
@@ -607,30 +976,12 @@ def ingest_pdf(
 @tool
 def duckduckgo_search(query: str) -> dict:
     """
-    Search the live web via DuckDuckGo.
-    Returns a structured list of results (title, link, snippet) so the
-    answer can cite real, clickable sources instead of just search text.
+    Search the live web via a robust multi-provider pipeline (DuckDuckGo,
+    Wikipedia, optional Tavily) with query cleanup, retries and a real
+    `attempts` log. Returns {results:[{title,url,link,domain,snippet,published,
+    content}], provider, attempts, latency_ms}. Never raises.
     """
-    try:
-        raw_results = list(DDGS().text(query, max_results=5))
-    except Exception as exc:
-        logger.error("Web search failed for '%s': %s", query, exc)
-        return {"query": query, "results": [], "error": str(exc)}
-
-    if not raw_results:
-        return {"query": query, "results": [], "message": "No results found."}
-
-    return {
-        "query": query,
-        "results": [
-            {
-                "title": (r.get("title") or "").strip(),
-                "link": (r.get("href") or "").strip(),
-                "snippet": (r.get("body") or "").strip(),
-            }
-            for r in raw_results
-        ],
-    }
+    return _web_search(query)
 
 
 # Backward-compatible alias — used throughout this module's tool lists.
@@ -718,7 +1069,7 @@ def rag_tool(query: str, user_id: str = "", thread_id: str = "") -> dict:
     retriever = get_retriever(user_id, thread_id)
     if retriever is None:
         return {
-            "error": "No document indexed for this conversation. Upload a document (PDF, DOCX, TXT, MD) first.",
+            "error": "No document indexed for this conversation. Upload a file first (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, images, code, or ZIP).",
             "query": query,
         }
 

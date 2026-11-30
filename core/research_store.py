@@ -21,6 +21,7 @@ import logging
 import sqlite3
 import threading
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -150,6 +151,16 @@ def _ensure_tables(conn: sqlite3.Connection) -> None:
             url             TEXT DEFAULT '',
             is_read         INTEGER DEFAULT 0,
             created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS research_projects (
+            project_id      TEXT PRIMARY KEY,
+            workspace_id    TEXT NOT NULL DEFAULT 'default',
+            name            TEXT NOT NULL,
+            topic           TEXT DEFAULT '',
+            description     TEXT DEFAULT '',
+            created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         """
     )
@@ -628,6 +639,68 @@ def delete_research_note(note_id: str, db_path: Optional[str] = None) -> None:
     with _STORE_LOCK:
         with conn:
             conn.execute("DELETE FROM research_notes WHERE note_id = ?", (note_id,))
+
+
+# ---------------------------------------------------------------------------
+# Research Projects
+# ---------------------------------------------------------------------------
+
+def create_research_project(
+    name: str,
+    topic: str = "",
+    description: str = "",
+    workspace_id: str = "default",
+    db_path: Optional[str] = None,
+) -> dict:
+    pid = f"proj_{uuid.uuid4().hex[:10]}"
+    now = datetime.now(timezone.utc).isoformat()
+    conn = _get_conn(db_path)
+    with _STORE_LOCK:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO research_projects (project_id, workspace_id, name, topic, description, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (pid, workspace_id, name.strip() or "Untitled Project", topic.strip(), description.strip(), now, now),
+            )
+    return {
+        "project_id": pid,
+        "workspace_id": workspace_id,
+        "name": name.strip() or "Untitled Project",
+        "topic": topic.strip(),
+        "description": description.strip(),
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def list_research_projects(workspace_id: str = "default", db_path: Optional[str] = None) -> List[dict]:
+    conn = _get_conn(db_path)
+    with _STORE_LOCK:
+        rows = conn.execute(
+            "SELECT * FROM research_projects WHERE workspace_id = ? ORDER BY updated_at DESC",
+            (workspace_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def rename_research_project(project_id: str, name: str, db_path: Optional[str] = None) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    conn = _get_conn(db_path)
+    with _STORE_LOCK:
+        with conn:
+            conn.execute(
+                "UPDATE research_projects SET name = ?, updated_at = ? WHERE project_id = ?",
+                (name.strip(), now, project_id),
+            )
+
+
+def delete_research_project(project_id: str, db_path: Optional[str] = None) -> None:
+    conn = _get_conn(db_path)
+    with _STORE_LOCK:
+        with conn:
+            conn.execute("DELETE FROM research_projects WHERE project_id = ?", (project_id,))
 
 
 # ---------------------------------------------------------------------------

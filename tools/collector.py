@@ -38,10 +38,13 @@ _STOP_EVENT = threading.Event()
 
 def _scheduler_loop(poll_seconds: int = 300) -> None:
     """Periodic non-blocking scheduler loop checking due TTLs across all feeds."""
+    from core.organizations import get_organizations_feed
+
     # Kick off immediate due check asynchronously shortly after process boot
     while not _STOP_EVENT.is_set():
         try:
             collect_all_due_feeds(force_refresh=False)
+            get_organizations_feed(force_refresh=False, blocking=True)
         except Exception as exc:
             logger.warning("Background feed scheduler cycle warning: %s", exc)
         _STOP_EVENT.wait(timeout=max(30, poll_seconds))

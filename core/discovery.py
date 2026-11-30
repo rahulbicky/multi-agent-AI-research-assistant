@@ -62,6 +62,8 @@ RESEARCH_CATEGORIES = [
     "Robotics",
     "Reinforcement Learning",
     "Multimodal AI",
+    "AI Safety and Alignment",
+    "Machine Learning",
 ]
 
 INDIA_DISCOVERY_FILTERS = [
@@ -140,8 +142,10 @@ def format_last_updated(iso_ts: str) -> str:
 
 
 def _classify_paper_category(title: str, abstract: str, raw_tags: list[str] | None = None) -> str:
-    """Classify a paper into one of the 8 requested AI research categories."""
+    """Classify a paper into one of the supported AI research categories."""
     blob = f"{title} {abstract} {' '.join(raw_tags or [])}".lower()
+    if any(k in blob for k in ("safety", "alignment", "red-teaming", "red teaming", "jailbreak", "guardrail", "interpretability", "hallucination")):
+        return "AI Safety and Alignment"
     if any(k in blob for k in ("graphrag", "graph rag", "retrieval-augmented", "retrieval augmented", "rag ", "vector retrieval")):
         return "RAG and GraphRAG"
     if any(k in blob for k in ("reinforcement learning", "rlhf", "policy gradient", "q-learning", "actor-critic", "reward model", "mdp")):
@@ -156,7 +160,9 @@ def _classify_paper_category(title: str, abstract: str, raw_tags: list[str] | No
         return "Computer Vision"
     if any(k in blob for k in ("natural language", "nlp", "translation", "tokeniz", "summariz", "named entity", "cs.cl")):
         return "NLP"
-    return "Large Language Models"
+    if any(k in blob for k in ("large language model", "llm", "transformer", "gpt", "fine-tuning", "instruction tuning")):
+        return "Large Language Models"
+    return "Machine Learning"
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +432,7 @@ def _fetch_arxiv_papers() -> List[dict]:
         category = _classify_paper_category(title, summary, tags)
 
         if title and raw_url and summary:
+            pdf_url = raw_url.replace("/abs/", "/pdf/") + ".pdf" if "/abs/" in raw_url else ""
             papers.append({
                 "title": title,
                 "authors": authors_str,
@@ -434,6 +441,7 @@ def _fetch_arxiv_papers() -> List[dict]:
                 "category": category,
                 "summary": summary,
                 "url": raw_url,
+                "pdf_url": pdf_url,
                 "source": "arXiv",
             })
     return papers
@@ -595,8 +603,33 @@ def get_research_papers(force_refresh: bool = False, blocking: bool = True) -> d
 # Top 10 Global AI News
 # ---------------------------------------------------------------------------
 
+_OFFICIAL_NEWS_PUBLISHERS = frozenset({
+    "OpenAI", "Google DeepMind", "Google AI Blog", "Anthropic", "NVIDIA",
+    "Microsoft Research", "Meta AI", "Hugging Face", "Stanford AI", "MIT CSAIL",
+})
+
+
+def _infer_news_org(headline: str, publisher: str) -> str:
+    blob = f"{publisher} {headline}".lower()
+    for org in (
+        "OpenAI", "Google DeepMind", "Anthropic", "NVIDIA", "Microsoft Research",
+        "Meta AI", "Hugging Face", "Stanford", "MIT", "Google",
+    ):
+        if org.lower() in blob:
+            return org
+    return publisher or "AI News"
+
+
 def _classify_news_topic(headline: str, summary: str) -> str:
     blob = f"{headline} {summary}".lower()
+    if any(k in blob for k in ("safety", "alignment", "red team", "guardrail", "risk")):
+        return "AI Safety"
+    if any(k in blob for k in ("regulation", "policy", "act", "governance", "law", "compliance", "eu ai")):
+        return "AI Regulations & Policies"
+    if any(k in blob for k in ("gpu", "chip", "datacenter", "data center", "infrastructure", "compute", "nvidia", "blackwell")):
+        return "AI Infrastructure"
+    if any(k in blob for k in ("startup", "funding", "raises", "seed", "series a", "series b", "valuation")):
+        return "AI Startups"
     if any(k in blob for k in ("open-source", "open source", "open weights", "hugging face", "apache", "mit license", "github")):
         return "Open-Source AI"
     if any(k in blob for k in ("model", "gpt", "claude", "gemini", "llama", "mistral", "deepseek", "qwen", "release", "launch")):
@@ -646,9 +679,15 @@ def _fetch_rss_feed(url: str, default_publisher: str, limit: int = 8) -> List[di
             summary = f"Reported by {publisher} on {pub_date or 'recent coverage'}."
 
         if headline and link:
+            is_official = (
+                publisher in _OFFICIAL_NEWS_PUBLISHERS
+                or any(d in link.lower() for d in ("openai.com", "deepmind.google", "blog.google", "anthropic.com", "huggingface.co", "blogs.nvidia.com", "microsoft.com/en-us/research", "ai.meta.com"))
+            )
             parsed.append({
                 "headline": headline,
                 "publisher": publisher,
+                "organization": _infer_news_org(headline, publisher),
+                "is_official": is_official,
                 "category": _classify_news_topic(headline, summary),
                 "published_date": pub_date,
                 "published_ts": pub_ts,

@@ -25,6 +25,7 @@ from langgraph.prebuilt import ToolNode
 from core.config import settings
 from core.context import trim_history
 from core.state import AgentState
+from core.style import with_style
 from tools.tools import CODING_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ Use the calculator tool for any arithmetic you need to verify.
 
 _coding_llm = ChatGroq(
     model=settings.groq_model,
-    temperature=0.1,   # Slight creativity for code, but mostly deterministic
+    temperature=0.15,   # Slight creativity for code, but mostly deterministic
     api_key=settings.groq_api_key,
 ).bind_tools(CODING_TOOLS)
 
@@ -73,7 +74,7 @@ coding_tool_node = ToolNode(CODING_TOOLS)
 
 def coding_node(state: AgentState) -> AgentState:
     """Coding agent node — generates, reviews, or debugs code."""
-    messages = [SystemMessage(content=CODING_SYSTEM_PROMPT), *trim_history(state["messages"])]
+    messages = [SystemMessage(content=with_style(CODING_SYSTEM_PROMPT)), *trim_history(state["messages"])]
     try:
         response = _coding_llm.invoke(messages)
     except Exception as exc:

@@ -35,6 +35,7 @@ class AgentState(TypedDict):
 
     messages: Annotated[List[BaseMessage], add_messages]
     next_agent: Optional[str]
+    preferred_agent: Optional[str]
     user_id: Optional[str]
     thread_id: Optional[str]
     agent_name: Optional[str]

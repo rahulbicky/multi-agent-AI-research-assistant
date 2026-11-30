@@ -1,0 +1,28 @@
+# tests/eval_set.yaml — end-to-end eval cases for the research assistant.
+# type: search | llm | empty | failure
+cases:
+  - {id: typo_pm, type: search, query: "who is the current prime ministerr of india"}
+  - {id: clean_pm, type: search, query: "who is the current prime minister of india"}
+  - {id: typo_news, type: search, query: "latest ai nwes"}
+  - {id: hinglish_transformer, type: llm, query: "bhai transformer kya hota hai simple me samjhao", lang: hinglish}
+  - {id: greeting, type: llm, query: "hi", lang: en}
+  - {id: thanks, type: llm, query: "thanks a lot", lang: en}
+  - {id: definition, type: llm, query: "what is gravity", lang: en}
+  - {id: comparison, type: llm, query: "compare TCP and UDP", lang: en}
+  - {id: math, type: llm, query: "what is 17 * 23", lang: en}
+  - {id: coding, type: llm, query: "write a python function to reverse a linked list", lang: en}
+  - {id: office_holder, type: search, query: "current president of india"}
+  - {id: news_query, type: search, query: "latest AI news today"}
+  - {id: price_query, type: search, query: "bitcoin price today"}
+  - {id: policy_query, type: search, query: "latest India AI Mission updates"}
+  - {id: rag_question, type: rag, query: "summarize the uploaded document"}
+  - {id: doc_summary, type: llm, query: "summarize this paper and explain methodology, results, limitations", lang: en}
+  - {id: empty_result, type: empty, query: "asdkjhqweoiu zxcvbnm"}
+  - {id: provider_failure, type: failure, query: "any query"}
+  - {id: short_message, type: llm, query: "ok", lang: en}
+  - {id: hinglish_news, type: llm, query: "aaj ki latest AI khabar batao", lang: hinglish}
+  - {id: multi_part, type: llm, query: "give me 3 steps to learn python and a comparison of list vs tuple", lang: en}
+  - {id: ambiguous, type: llm, query: "optimize it", lang: en}
+  - {id: code_debug, type: llm, query: "fix this python: for i in range(10) print i", lang: en}
+  - {id: current_events, type: search, query: "who won the last cricket world cup"}
+  - {id: evergreen, type: search, query: "what is photosynthesis"}

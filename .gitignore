@@ -160,7 +160,17 @@ venv.bak/
 # Local application state and databases
 chatbot.db
 chatbot.db-*
+*.db
+*.sqlite
+*.sqlite3
 data/
+
+# Frontend & launcher runtime artifacts
+web/node_modules/
+web/dist/
+.logs/
+.run_app_pids.json
+.kilo/
 
 # Local Streamlit secrets
 .streamlit/secrets.toml

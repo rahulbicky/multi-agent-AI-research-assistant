@@ -35,7 +35,7 @@ import streamlit.components.v1 as components
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from core.config import settings
-from core.export import export_to_markdown, export_to_txt
+from core.export import export_to_markdown, export_to_txt, export_to_pdf, export_to_docx
 from core.memory import (
     list_user_threads,
     make_config,
@@ -66,6 +66,19 @@ from core.research_store import (
     mark_notifications_read,
 )
 from frontend.homepage import render_homepage
+from frontend.navigation import (
+    PAGE_AI_INTELLIGENCE_HUB,
+    PAGE_CHAT,
+    PAGE_HOME,
+    PAGE_INDIA_AI_DISCOVERY,
+    PAGE_RESEARCH_HISTORY,
+    PAGE_RESEARCH_LIBRARY,
+    PAGE_RESEARCH_WORKSPACE,
+    SIDEBAR_NAV_ITEMS,
+    is_wide_layout_page,
+    normalize_page_id,
+    should_show_universal_composer,
+)
 from frontend.pages import (
     render_ai_intelligence_hub_page,
     render_india_ai_discovery_page,
@@ -74,6 +87,8 @@ from frontend.pages import (
     render_research_workspace_page,
 )
 from frontend.theme import get_theme_css
+from frontend.activity import ActivityLog, render_activity
+from frontend import doc_intel
 from tools.collector import ensure_background_scheduler_started
 from tools.tools import (
     ingest_document,
@@ -204,12 +219,35 @@ def append_assistant_message(content: str, agent_name: str = "General") -> bool:
 # Session Initialisation
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _resolve_user_id() -> str:
+    """Persistent identity: LOCAL_SINGLE_USER, else a 1-year `uid` cookie,
+    else a new id (written to the cookie for next load). Fixes history loss
+    across refresh / new tabs."""
+    if getattr(settings, "local_single_user", False):
+        return "local_user"
+    try:
+        cookies = st.context.cookies
+        if cookies and cookies.get("uid"):
+            return cookies["uid"]
+    except Exception:
+        pass
+    new_id = f"user_{uuid.uuid4().hex[:12]}"
+    try:
+        st.markdown(
+            f"<script>document.cookie='uid={new_id};max-age=31536000;path=/';</script>",
+            unsafe_allow_html=True,
+        )
+    except Exception:
+        pass
+    return new_id
+
+
 def _init_session():
     """Initialise all Streamlit session state variables."""
 
     # Unique per-browser session user ID
     if "user_id" not in st.session_state:
-        st.session_state["user_id"] = f"user_{uuid.uuid4().hex[:12]}"
+        st.session_state["user_id"] = _resolve_user_id()
 
     _uid = st.session_state["user_id"]
 
@@ -315,9 +353,21 @@ def _init_session():
             st.session_state[_key] = None
 
     if "_active_page" not in st.session_state:
-        st.session_state["_active_page"] = "chat" if st.session_state.get("message_history") else "home"
+        st.session_state["_active_page"] = PAGE_CHAT if st.session_state.get("message_history") else PAGE_HOME
+    else:
+        st.session_state["_active_page"] = normalize_page_id(st.session_state["_active_page"])
     if "_show_home" not in st.session_state:
-        st.session_state["_show_home"] = (st.session_state["_active_page"] == "home")
+        st.session_state["_show_home"] = (st.session_state["_active_page"] == PAGE_HOME)
+
+    # Right intelligence rail + real activity + forced route (additive)
+    if "_rail_tab" not in st.session_state:
+        st.session_state["_rail_tab"] = "activity"
+    if "_rail_collapsed" not in st.session_state:
+        st.session_state["_rail_collapsed"] = True
+    if "activity_by_msg" not in st.session_state:
+        st.session_state["activity_by_msg"] = {}
+    if "_forced_route" not in st.session_state:
+        st.session_state["_forced_route"] = get_user_setting(_uid, "default_route", default="auto")
 
 
 _init_session()
@@ -332,9 +382,9 @@ current_theme = st.session_state.get("theme", "light")
 # Dynamic CSS (Dark / Light theme)
 # ─────────────────────────────────────────────────────────────────────────────
 
-_cur_page = st.session_state.get("_active_page", "home")
+_cur_page = normalize_page_id(st.session_state.get("_active_page", PAGE_HOME))
 is_home_view = (
-    (_cur_page in {"home", "workspace", "intelligence", "india_ai", "library", "history"})
+    is_wide_layout_page(_cur_page)
     and (st.session_state.get("_active_doubt") is None)
     and (not st.session_state.get("_trigger_card_prompt"))
 )
@@ -380,7 +430,7 @@ def new_chat():
     """Start a fresh conversation/research thread."""
     st.session_state["_active_doubt"] = None
     st.session_state["_show_home"] = False
-    st.session_state["_active_page"] = "chat"
+    st.session_state["_active_page"] = PAGE_CHAT
     if not st.session_state.get("message_history"):
         return
     new_tid = str(uuid.uuid4())
@@ -394,7 +444,7 @@ def switch_thread(tid: str):
     st.session_state["thread_id"] = tid
     st.session_state["_active_doubt"] = None
     st.session_state["_show_home"] = False
-    st.session_state["_active_page"] = "chat"
+    st.session_state["_active_page"] = PAGE_CHAT
     # Load from LangGraph checkpointer
     config = make_config(user_id, tid)
     try:
@@ -500,7 +550,7 @@ def _delete_dialog():
                 st.session_state["thread_id"] = new_tid
                 st.session_state["message_history"] = []
                 st.session_state["_show_home"] = True
-                st.session_state["_active_page"] = "home"
+                st.session_state["_active_page"] = PAGE_HOME
             st.session_state["_active_doubt"] = None
             st.session_state["_delete_tid"] = None
             st.session_state["_delete_title"] = None
@@ -576,6 +626,35 @@ def _quick_upload_dialog():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Settings dialog (profile, theme, default agent route)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@st.dialog("Settings")
+def _settings_dialog():
+    """Profile, appearance and default routing preferences (persisted in user_settings)."""
+    st.markdown("**Profile**")
+    name = st.text_input("Display name", value=get_user_setting(user_id, "profile_name", default="Researcher"), key="set_name_in")
+    st.markdown("**Appearance**")
+    theme_choice = st.radio("Theme", ["light", "dark"], index=0 if current_theme == "light" else 1, horizontal=True, key="set_theme_in")
+    st.markdown("**Default agent route**")
+    route_choice = st.selectbox(
+        "Route new questions to",
+        ["auto", "research", "rag", "coding", "general"],
+        index=["auto", "research", "rag", "coding", "general"].index(st.session_state.get("_forced_route", "auto")),
+        key="set_route_in",
+        help="Auto lets the Supervisor decide. Other modes force a specialist agent.",
+    )
+    if st.button("Save Settings", type="primary", use_container_width=True):
+        set_user_setting(user_id, "profile_name", name.strip() or "Researcher")
+        set_user_setting(user_id, "theme", theme_choice)
+        set_user_setting(user_id, "default_route", route_choice)
+        st.session_state["theme"] = theme_choice
+        st.session_state["_forced_route"] = route_choice
+        st.toast("Settings saved")
+        st.rerun()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Sidebar
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -628,16 +707,8 @@ with st.sidebar:
 
     # ── Left Sidebar Primary Navigation (6 Pages) ──
     st.markdown('<div class="sidebar-section">🧭 Navigation</div>', unsafe_allow_html=True)
-    active_nav = st.session_state.get("_active_page", "home")
-    nav_items = [
-        ("home", "🏠  Home"),
-        ("workspace", "🔬  Research Workspace"),
-        ("intelligence", "🌐  AI Intelligence Hub"),
-        ("india_ai", "🇮🇳  India AI Discovery"),
-        ("library", "📚  Research Library"),
-        ("history", "🕘  Research History"),
-    ]
-    for page_id, page_label in nav_items:
+    active_nav = normalize_page_id(st.session_state.get("_active_page", PAGE_HOME))
+    for page_id, page_label in SIDEBAR_NAV_ITEMS:
         is_nav_cur = (active_nav == page_id)
         if st.button(
             page_label,
@@ -647,9 +718,9 @@ with st.sidebar:
         ):
             if not is_nav_cur:
                 st.session_state["_active_page"] = page_id
-                st.session_state["_show_home"] = (page_id == "home")
+                st.session_state["_show_home"] = (page_id == PAGE_HOME)
                 st.session_state["_active_doubt"] = None
-                if page_id == "home":
+                if page_id == PAGE_HOME:
                     st.session_state["_scroll_home_top"] = True
                 st.rerun()
 
@@ -667,7 +738,7 @@ with st.sidebar:
         if st.button("💭 Ask Doubt", use_container_width=True, key="qa_ask_doubt", help="Open Contextual Doubt Window on latest AI response"):
             msgs_now = st.session_state.get("message_history", [])
             last_ai_idx = next((i for i in range(len(msgs_now) - 1, -1, -1) if msgs_now[i].get("role") == "assistant"), None)
-            st.session_state["_active_page"] = "chat"
+            st.session_state["_active_page"] = PAGE_CHAT
             st.session_state["_show_home"] = False
             if last_ai_idx is not None:
                 orig_p = next((msgs_now[k]["content"] for k in range(last_ai_idx - 1, -1, -1) if msgs_now[k].get("role") == "user"), "")
@@ -676,6 +747,8 @@ with st.sidebar:
                     "original_prompt": orig_p,
                     "original_response": msgs_now[last_ai_idx]["content"],
                 }
+                st.session_state["_rail_tab"] = "doubt"
+                st.session_state["_rail_collapsed"] = False
             else:
                 st.toast("Start a chat response first, then click ❓ Ask Doubt on any answer!")
             st.rerun()
@@ -708,6 +781,9 @@ with st.sidebar:
             f"Auto-refresh intervals: Papers **{settings.research_feed_refresh_hours:g}h** · "
             f"News **{settings.global_news_refresh_hours:g}h** · IndiaAI **{settings.india_ai_refresh_hours:g}h**"
         )
+
+    if st.button("⚙️  Settings", use_container_width=True, key="open_settings_btn"):
+        st.session_state["_open_settings"] = True
 
     # ── Chat History / Conversations (Grouped by Date) ──
     st.markdown('<div class="sidebar-section">💬 Chat History</div>', unsafe_allow_html=True)
@@ -765,8 +841,8 @@ with st.sidebar:
                         if not is_active:
                             switch_thread(tid)
                             st.rerun()
-                        elif st.session_state.get("_active_page", "home") != "chat":
-                            st.session_state["_active_page"] = "chat"
+                        elif normalize_page_id(st.session_state.get("_active_page", PAGE_HOME)) != PAGE_CHAT:
+                            st.session_state["_active_page"] = PAGE_CHAT
                             st.session_state["_show_home"] = False
                             st.session_state["_active_doubt"] = None
                             st.rerun()
@@ -786,6 +862,9 @@ with st.sidebar:
         _delete_dialog()
     if st.session_state.get("_edit_msg_idx") is not None:
         _edit_dialog()
+    if st.session_state.get("_open_settings"):
+        st.session_state["_open_settings"] = False
+        _settings_dialog()
 
     st.markdown("---")
 
@@ -878,6 +957,31 @@ with st.sidebar:
                 use_container_width=True,
                 key="export_txt_sidebar_btn",
             )
+        col_pdf, col_docx = st.columns(2)
+        with col_pdf:
+            try:
+                st.download_button(
+                    "📕 .PDF",
+                    data=export_to_pdf(st.session_state["message_history"], curr_title),
+                    file_name=f"{safe_fn}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True,
+                    key="export_pdf_sidebar_btn",
+                )
+            except Exception as _pdf_exc:
+                st.caption(f"PDF export unavailable: {_pdf_exc}")
+        with col_docx:
+            try:
+                st.download_button(
+                    "📘 .DOCX",
+                    data=export_to_docx(st.session_state["message_history"], curr_title),
+                    file_name=f"{safe_fn}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    use_container_width=True,
+                    key="export_docx_sidebar_btn",
+                )
+            except Exception as _docx_exc:
+                st.caption(f"DOCX export unavailable: {_docx_exc}")
 
     st.markdown("---")
 
@@ -922,21 +1026,45 @@ if active_doubt is not None:
         st.session_state["_active_doubt"] = None
         active_doubt = None
 
-# Create side-by-side columns if contextual doubt window is open inside Chat View
-if active_doubt is not None and st.session_state.get("_active_page", "home") == "chat":
-    col_main, col_doubt = st.columns([0.67, 0.33], gap="medium")
+# Create the 3-zone layout: main chat column + right intelligence rail.
+# The rail hosts tabs (Activity | Documents | Doubt) and is collapsible.
+_cur_active_page = normalize_page_id(st.session_state.get("_active_page", PAGE_HOME))
+rail_visible = (_cur_active_page == PAGE_CHAT) and not st.session_state.get("_rail_collapsed", False)
+if rail_visible:
+    col_main, col_rail = st.columns([2.7, 1], gap="large")
 else:
     col_main = st.container()
-    col_doubt = None
+    col_rail = None
 
 # Evaluate user inputs and triggers
 trigger_edit = st.session_state.pop("_trigger_edit", None)
 trigger_card = st.session_state.pop("_trigger_card_prompt", None)
 
 is_generating = st.session_state.get("_is_generating", False)
-user_input = st.chat_input(
-    "Ask anything about research, documents, code, or general questions...",
-    disabled=is_generating,
+_show_universal_composer = should_show_universal_composer(_cur_active_page)
+
+# Composer: attachment chips (shown on Home and Chat when documents are active)
+if _show_universal_composer and current_docs:
+    _chips = "".join(
+        f'<span class="file-chip">📎 {html.escape(str(d.get("filename", "")))}</span>'
+        for d in current_docs[:6]
+    )
+    st.markdown(f'<div class="composer-chips">{_chips}</div>', unsafe_allow_html=True)
+
+_composer_placeholder = (
+    "Ask anything, attach images or documents, and start a research conversation…"
+    if _cur_active_page == PAGE_HOME
+    else "Ask anything, or attach a file and ask about it…"
+)
+user_input = (
+    st.chat_input(
+        _composer_placeholder,
+        disabled=is_generating,
+        accept_file="multiple",
+        key="universal_chat_composer",
+    )
+    if _show_universal_composer
+    else None
 )
 
 prompt_to_stream = None
@@ -956,8 +1084,44 @@ elif trigger_card:
     append_user_message(prompt_to_stream)
     touch_thread(user_id, thread_id)
 elif user_input and not is_generating:
-    cleaned_input = clean_markdown_content(user_input).strip()
+    if hasattr(user_input, "text"):
+        _ui_text = user_input.text or ""
+        _ui_files = list(getattr(user_input, "files", None) or [])
+    elif isinstance(user_input, dict):
+        _ui_text = user_input.get("text", "") or ""
+        _ui_files = list(user_input.get("files", None) or [])
+    elif isinstance(user_input, tuple):
+        _ui_text, _ui_files = user_input
+    else:
+        _ui_text, _ui_files = str(user_input), []
+    cleaned_input = clean_markdown_content(_ui_text or "").strip()
+    if _ui_files:
+        for _uf in _ui_files:
+            if any(d.get("filename") == _uf.name for d in current_docs):
+                continue
+            try:
+                _meta = ingest_document(_uf.getvalue(), user_id=user_id, thread_id=thread_id, filename=_uf.name)
+                session_docs.setdefault(composite_key, []).append(_meta)
+                current_docs = session_docs[composite_key]
+                log_activity("document_upload", _uf.name, f"Indexed {_meta.get('chunks', 0)} chunks", "Chat")
+            except Exception as _exc:
+                st.error(f"Failed to index `{_uf.name}`: {_exc}")
+        if not cleaned_input:
+            cleaned_input = "Please analyze the attached file(s) and summarize the key points."
     if cleaned_input:
+        _cmd = cleaned_input.split(" ", 1)[0].lower()
+        _rest = cleaned_input[len(_cmd):].strip()
+        _cmds = {
+            "/summarize": "Summarize the following and explain its methodology, key results and limitations: ",
+            "/compare": "Compare the following in a structured table with pros and cons: ",
+            "/gaps": "Identify research gaps and limitations in the following: ",
+            "/review": "Write a literature-review style paragraph about: ",
+            "/code": "Write, explain and debug the following code/algorithm: ",
+            "/web": "Search the web for the latest information on: ",
+            "/doc": "Using the uploaded document(s), answer: ",
+        }
+        if _cmd in _cmds:
+            cleaned_input = _cmds[_cmd] + (_rest or cleaned_input[len(_cmd):].strip())
         prompt_to_stream = cleaned_input
         if not message_history:
             auto_t = auto_title(cleaned_input)
@@ -971,18 +1135,18 @@ elif user_input and not is_generating:
 
 if prompt_to_stream:
     st.session_state["_show_home"] = False
-    st.session_state["_active_page"] = "chat"
+    st.session_state["_active_page"] = PAGE_CHAT
 
-active_page = st.session_state.get("_active_page", "home")
-is_chat_page = (active_page == "chat")
-show_home = (active_page == "home")
+active_page = normalize_page_id(st.session_state.get("_active_page", PAGE_HOME))
+is_chat_page = (active_page == PAGE_CHAT)
+show_home = (active_page == PAGE_HOME)
 
 # ── Render Main Chat / Discovery Column ──
 with col_main:
     if is_chat_page and active_doubt is not None:
         st.markdown('<span class="chat-scroll-marker" aria-hidden="true"></span>', unsafe_allow_html=True)
 
-    if active_page == "home":
+    if active_page == PAGE_HOME:
         # ── Welcome / Reference-Aligned AI Research Discovery Homepage ──
         render_homepage(
             current_docs=current_docs,
@@ -1026,23 +1190,31 @@ with col_main:
                 """,
                 height=0,
             )
-    elif active_page == "workspace":
+    elif active_page == PAGE_RESEARCH_WORKSPACE:
         render_research_workspace_page(user_id=user_id, thread_id=thread_id, current_docs=current_docs)
-    elif active_page == "intelligence":
+    elif active_page == PAGE_AI_INTELLIGENCE_HUB:
         render_ai_intelligence_hub_page()
-    elif active_page == "india_ai":
+    elif active_page == PAGE_INDIA_AI_DISCOVERY:
         render_india_ai_discovery_page()
-    elif active_page == "library":
+    elif active_page == PAGE_RESEARCH_LIBRARY:
         render_research_library_page(user_id=user_id, thread_id=thread_id, current_docs=current_docs)
-    elif active_page == "history":
+    elif active_page == PAGE_RESEARCH_HISTORY:
         render_research_history_page(user_id=user_id, on_switch_thread=switch_thread)
     else:
         # ── Upper-left Back to Home button ──
         if st.button("←", key="back_to_home_btn", help="Back to Home", type="secondary"):
             st.session_state["_show_home"] = True
-            st.session_state["_active_page"] = "home"
+            st.session_state["_active_page"] = PAGE_HOME
             st.session_state["_active_doubt"] = None
             st.session_state["_scroll_home_top"] = True
+            st.rerun()
+
+        if st.button(
+            "📑" if st.session_state.get("_rail_collapsed") else "📕",
+            key="toggle_rail_btn",
+            help="Toggle the Activity / Documents / Doubt rail",
+        ):
+            st.session_state["_rail_collapsed"] = not st.session_state.get("_rail_collapsed", False)
             st.rerun()
 
         # Attachment / Document Context Indicator
@@ -1095,9 +1267,9 @@ with col_main:
             st.markdown(content)
 
             if role == "user":
-                _, col_u_edit = st.columns([0.82, 0.18])
+                _, col_u_edit = st.columns([0.9, 0.1])
                 with col_u_edit:
-                    if st.button("✏️ Edit", key=f"edit_btn_{idx}", help="Edit this message and re-branch the conversation"):
+                    if st.button(":material/edit:", key=f"edit_btn_{idx}", help="Edit", type="tertiary"):
                         st.session_state["_edit_msg_idx"] = idx
                         st.session_state["_edit_msg_content"] = content
                         st.session_state["_active_doubt"] = None
@@ -1107,14 +1279,14 @@ with col_main:
                 is_doubt_active = (
                     active_doubt is not None and active_doubt.get("message_index") == idx
                 )
-                doubt_label = "💭 Active Doubt" if is_doubt_active else "❓ Ask Doubt"
+                is_last_ai = (idx == len(rendered_messages) - 1)
                 current_fb = get_message_feedback(user_id, thread_id, idx)
 
-                col_fb1, col_fb2, _, col_d = st.columns([0.10, 0.10, 0.45, 0.35])
+                col_fb1, col_fb2, col_regen, col_d = st.columns([0.11, 0.11, 0.14, 0.64])
                 with col_fb1:
                     if st.button(
-                        "👍",
-                        type="primary" if current_fb == "like" else "secondary",
+                        ":material/thumb_up:",
+                        type="tertiary",
                         key=f"fb_like_{idx}",
                         help="Helpful response",
                     ):
@@ -1122,17 +1294,41 @@ with col_main:
                         st.rerun()
                 with col_fb2:
                     if st.button(
-                        "👎",
-                        type="primary" if current_fb == "dislike" else "secondary",
+                        ":material/thumb_down:",
+                        type="tertiary",
                         key=f"fb_dislike_{idx}",
                         help="Needs improvement",
                     ):
                         save_message_feedback(user_id, thread_id, idx, "dislike")
                         st.rerun()
+                with col_regen:
+                    if is_last_ai and st.button(
+                        ":material/refresh:",
+                        type="tertiary",
+                        key=f"regen_btn_{idx}",
+                        help="Regenerate response",
+                    ):
+                        last_user_idx = next(
+                            (k for k in range(idx - 1, -1, -1) if rendered_messages[k].get("role") == "user"),
+                            None,
+                        )
+                        if last_user_idx is not None:
+                            last_prompt = str(rendered_messages[last_user_idx].get("content", ""))
+                            user_turn_num = sum(
+                                1 for m in rendered_messages[:last_user_idx] if m.get("role") == "user"
+                            )
+                            try:
+                                rewind_for_edit(user_id, thread_id, user_turn_num)
+                            except Exception:
+                                pass
+                            st.session_state["message_history"] = rendered_messages[:last_user_idx]
+                            st.session_state["_active_doubt"] = None
+                            st.session_state["_trigger_edit"] = last_prompt
+                            st.rerun()
                 with col_d:
                     if st.button(
-                        doubt_label,
-                        type="primary" if is_doubt_active else "secondary",
+                        ":material/help:",
+                        type="tertiary",
                         key=f"doubt_btn_{idx}",
                         help="Ask a doubt about this response",
                     ):
@@ -1156,6 +1352,8 @@ with col_main:
                                 "original_prompt": orig_prompt,
                                 "original_response": content,
                             }
+                            st.session_state["_rail_tab"] = "doubt"
+                            st.session_state["_rail_collapsed"] = False
                         st.rerun()
 
     # ── Stream new response if user submitted input ──
@@ -1221,6 +1419,9 @@ with col_main:
             st.session_state["_current_stream_text"] = ""
             st.session_state["_current_stream_agent"] = "General"
 
+            activity = ActivityLog()
+            gen_idx = len(message_history)
+
             def _parse_tool_payload(raw_content) -> dict | None:
                 if not isinstance(raw_content, str):
                     return None
@@ -1239,6 +1440,11 @@ with col_main:
                             "user_id": user_id,
                             "thread_id": thread_id,
                             "next_agent": None,
+                            "preferred_agent": (
+                                st.session_state.get("_forced_route")
+                                if st.session_state.get("_forced_route") not in (None, "auto")
+                                else None
+                            ),
                             "agent_name": None,
                             "documents": None,
                         },
@@ -1247,6 +1453,8 @@ with col_main:
                     ):
                         node_name = metadata.get("langgraph_node", "") if isinstance(metadata, dict) else ""
                         if node_name == "supervisor":
+                            if not any(s.label.startswith("Supervisor") for s in activity.steps):
+                                activity.add("Supervisor routing request", "Classifying intent")
                             continue
 
                         if isinstance(message_chunk, ToolMessage):
@@ -1258,6 +1466,15 @@ with col_main:
                                 status_holder["box"].update(label=label, state="running", expanded=True)
 
                             payload = _parse_tool_payload(message_chunk.content)
+                            detail = ""
+                            if payload:
+                                if payload.get("error"):
+                                    detail = str(payload["error"])[:80]
+                                elif payload.get("results"):
+                                    detail = f"{len(payload['results'])} results"
+                                elif payload.get("passages"):
+                                    detail = f"{len(payload['passages'])} passages"
+                            activity.add(label, detail)
                             if payload:
                                 if payload.get("error"):
                                     status_holder["box"].write(f"⚠️ {payload['error']}")
@@ -1286,6 +1503,7 @@ with col_main:
                             if first_token:
                                 thinking_placeholder.empty()
                                 first_token = False
+                                activity.add("Preparing final response", "Synthesizing answer")
                             chunk_str = str(message_chunk.content)
                             st.session_state["_current_stream_text"] += chunk_str
                             yield chunk_str
@@ -1294,6 +1512,7 @@ with col_main:
                     logger.error("Graph stream error: %s", exc)
                     thinking_placeholder.empty()
                     status_holder["error"] = True
+                    activity.error(str(exc)[:120])
                     if status_holder["box"] is not None:
                         status_holder["box"].update(state="error", expanded=True)
                     yield f"\n\n⚠️ Something went wrong while generating a response: {exc}"
@@ -1303,6 +1522,7 @@ with col_main:
             stop_placeholder.empty()
             st.session_state["_is_generating"] = False
             st.session_state["_current_stream_text"] = ""
+            st.session_state["activity_by_msg"][gen_idx] = activity.steps
 
             if status_holder["box"] is not None:
                 if status_holder["error"]:
@@ -1357,94 +1577,132 @@ with col_main:
             unsafe_allow_html=True,
         )
 
-# ── Render Right-Side Contextual Doubt Window (Task 5) ──
-if is_chat_page and col_doubt is not None and active_doubt is not None:
-    with col_doubt:
-        st.markdown('<span class="doubt-panel-anchor" aria-hidden="true"></span>', unsafe_allow_html=True)
-        d_idx = active_doubt["message_index"]
-        d_prompt = active_doubt.get("original_prompt", "")
-        d_resp = active_doubt.get("original_response", "")
+# ── Right Intelligence Rail (Activity | Documents | Doubt) ──
+if is_chat_page and col_rail is not None:
+    with col_rail:
+        if active_doubt is not None:
+            tabs = st.tabs(["💭 Doubt", "🔎 Activity", "📁 Documents"])
+            tab_doubt, tab_act, tab_docs = tabs[0], tabs[1], tabs[2]
+        else:
+            tabs = st.tabs(["🔎 Activity", "📁 Documents", "💭 Doubt"])
+            tab_act, tab_docs, tab_doubt = tabs[0], tabs[1], tabs[2]
 
-        # Top Header Bar - Clean heading "Ask Doubt" without internal IDs or technical metadata
-        with st.container(key="doubt-panel-header", border=False):
-            col_dh_title, col_dh_close = st.columns([0.84, 0.16])
-            with col_dh_title:
+        # 1) Agent Activity — real LangGraph events for the last answer
+        with tab_act:
+            last_ai = next(
+                (i for i in range(len(message_history) - 1, -1, -1) if message_history[i].get("role") == "assistant"),
+                None,
+            )
+            steps = st.session_state.get("activity_by_msg", {}).get(last_ai) if last_ai is not None else None
+            st.markdown(
+                render_activity(steps or [], running=st.session_state.get("_is_generating", False)),
+                unsafe_allow_html=True,
+            )
+
+        # 2) Document Intelligence — real indexed docs + working actions
+        with tab_docs:
+            if not current_docs:
                 st.markdown(
-                    """
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="font-size:1.15rem;">💭</span>
-                        <span style="font-weight:700; font-size:1.05rem; background: linear-gradient(135deg, var(--doubt-accent), var(--doubt-accent-2)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;">Ask Doubt</span>
-                    </div>
-                    """,
+                    '<div class="rail-card"><div style="font-size:12px;color:var(--text-secondary);text-align:center;padding:10px;">'
+                    "No documents indexed yet. Attach a file to enable document Q&amp;A.</div></div>",
                     unsafe_allow_html=True,
                 )
-            with col_dh_close:
-                if st.button("✕", key="close_doubt_panel_btn", help="Close doubt window"):
-                    st.session_state["_active_doubt"] = None
-                    st.rerun()
-
-        # Retrieve doubt messages from SQLite (original context d_prompt and d_resp preserved internally)
-        doubt_messages = get_doubt_messages(user_id, thread_id, d_idx)
-
-        # Compact scrollable container for doubt conversation
-        doubt_container = st.container(height=320, key="doubt-chat-history")
-        with doubt_container:
-            if not doubt_messages:
+            for d in current_docs:
+                fname = d.get("filename", "document")
+                chunks = d.get("chunks", 0)
+                pages = d.get("non_empty_pages", d.get("documents"))
+                meta_bits = [f"{chunks} chunks"]
+                if pages:
+                    meta_bits.append(f"{pages} pages")
                 st.markdown(
-                    """
-                    <div style="text-align:center; padding:24px 10px; color:var(--text-secondary); font-size:12.5px;">
-                        <div style="font-size:1.6rem; margin-bottom:6px;">🤔</div>
-                        <b style="color:var(--text-primary);">Ask a follow-up doubt</b><br>
-                        Have a question about this response? Ask below and get an instant clarification without affecting the main chat.
-                    </div>
-                    """,
+                    f'<div class="doc-card"><div class="doc-name">📄 {html.escape(str(fname))}</div>'
+                    f'<div class="doc-meta">{" · ".join(meta_bits)} · indexed ✓</div></div>',
+                    unsafe_allow_html=True,
+                )
+                a1, a2 = st.columns(2)
+                with a1:
+                    if st.button("Summary", key=f"di_sum_{fname}"):
+                        st.markdown(doc_intel.summary(user_id, thread_id, fname))
+                    if st.button("Key Findings", key=f"di_find_{fname}"):
+                        st.markdown(doc_intel.key_findings(user_id, thread_id, fname))
+                with a2:
+                    if st.button("Extract Text", key=f"di_ext_{fname}"):
+                        st.text_area("Extracted text", value=doc_intel.extract_text(user_id, thread_id, fname), height=200, key=f"di_ext_ta_{fname}")
+                    if st.button("Citations", key=f"di_cit_{fname}"):
+                        st.markdown(doc_intel.citations(user_id, thread_id, fname))
+
+        # 3) Contextual Doubt — existing SQLite-backed flow, unchanged
+        with tab_doubt:
+            if active_doubt is None:
+                st.markdown(
+                    '<div class="rail-card"><div style="font-size:12px;color:var(--text-secondary);text-align:center;padding:10px;">'
+                    "Click <b>❓ Ask Doubt</b> on any answer to ask a follow-up without changing the main chat.</div></div>",
                     unsafe_allow_html=True,
                 )
             else:
-                for d_msg in doubt_messages:
-                    d_role = d_msg.get("role", "user")
-                    d_text = d_msg.get("content", "")
-                    with st.chat_message(d_role):
-                        st.markdown(d_text)
+                d_idx = active_doubt["message_index"]
+                d_prompt = active_doubt.get("original_prompt", "")
+                d_resp = active_doubt.get("original_response", "")
 
-        # Clear doubt history button (if messages exist)
-        if doubt_messages:
-            col_d_clear, _ = st.columns([0.45, 0.55])
-            with col_d_clear:
-                if st.button("🗑️ Clear doubts", key=f"clear_doubt_hist_{d_idx}", help="Clear doubt conversation for this response"):
-                    clear_doubt_messages(user_id, thread_id, d_idx)
-                    st.rerun()
-
-        with st.container(key="doubt-panel-form", border=False):
-            with st.form(key=f"doubt_form_{d_idx}", clear_on_submit=True):
-                f_col_in, f_col_btn = st.columns([0.72, 0.28])
-                with f_col_in:
-                    new_doubt_text = st.text_input(
-                        "Your doubt",
-                        placeholder="Ask your doubt here...",
-                        label_visibility="collapsed",
-                        key=f"doubt_text_input_{d_idx}",
+                col_dh_title, col_dh_close = st.columns([0.84, 0.16])
+                with col_dh_title:
+                    st.markdown(
+                        '<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:1.1rem;">💭</span>'
+                        '<span style="font-weight:700;background:linear-gradient(135deg,var(--doubt-accent),var(--doubt-accent-2));'
+                        '-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;">Ask Doubt</span></div>',
+                        unsafe_allow_html=True,
                     )
-                with f_col_btn:
-                    submit_doubt = st.form_submit_button("Send", type="primary", use_container_width=True)
+                with col_dh_close:
+                    if st.button("✕", key="close_doubt_panel_btn", help="Close doubt window"):
+                        st.session_state["_active_doubt"] = None
+                        st.rerun()
 
-        if submit_doubt and new_doubt_text and new_doubt_text.strip():
-            query_to_process = new_doubt_text.strip()
-            add_doubt_message(user_id, thread_id, d_idx, "user", query_to_process)
-            history_for_llm = get_doubt_messages(user_id, thread_id, d_idx)[:-1]
-
-            with doubt_container:
-                with st.chat_message("user"):
-                    st.markdown(query_to_process)
-                with st.chat_message("assistant"):
-                    with st.spinner("Clarifying..."):
-                        answer = answer_doubt(
-                            original_prompt=d_prompt,
-                            original_response=d_resp,
-                            doubt_history=history_for_llm,
-                            new_query=query_to_process,
+                doubt_messages = get_doubt_messages(user_id, thread_id, d_idx)
+                doubt_container = st.container(height=320, key="doubt-chat-history")
+                with doubt_container:
+                    if not doubt_messages:
+                        st.markdown(
+                            '<div style="text-align:center;padding:20px 8px;color:var(--text-secondary);font-size:12.5px;">'
+                            '<div style="font-size:1.5rem;margin-bottom:6px;">🤔</div>'
+                            '<b style="color:var(--text-primary);">Ask a follow-up doubt</b><br>'
+                            "Clarify this response without affecting the main chat.</div>",
+                            unsafe_allow_html=True,
                         )
-                        st.markdown(answer)
+                    else:
+                        for d_msg in doubt_messages:
+                            with st.chat_message(d_msg.get("role", "user")):
+                                st.markdown(d_msg.get("content", ""))
 
-            add_doubt_message(user_id, thread_id, d_idx, "assistant", answer)
-            st.rerun()
+                if doubt_messages:
+                    if st.button("🗑️ Clear doubts", key=f"clear_doubt_hist_{d_idx}", help="Clear doubt conversation for this response"):
+                        clear_doubt_messages(user_id, thread_id, d_idx)
+                        st.rerun()
+
+                with st.form(key=f"doubt_form_{d_idx}", clear_on_submit=True):
+                    f_col_in, f_col_btn = st.columns([0.72, 0.28])
+                    with f_col_in:
+                        new_doubt_text = st.text_input(
+                            "Your doubt", placeholder="Ask your doubt here...", label_visibility="collapsed",
+                            key=f"doubt_text_input_{d_idx}",
+                        )
+                    with f_col_btn:
+                        submit_doubt = st.form_submit_button("Send", type="primary", use_container_width=True)
+
+                if submit_doubt and new_doubt_text and new_doubt_text.strip():
+                    query_to_process = new_doubt_text.strip()
+                    add_doubt_message(user_id, thread_id, d_idx, "user", query_to_process)
+                    history_for_llm = get_doubt_messages(user_id, thread_id, d_idx)[:-1]
+                    with doubt_container:
+                        with st.chat_message("user"):
+                            st.markdown(query_to_process)
+                        with st.chat_message("assistant"):
+                            with st.spinner("Clarifying..."):
+                                answer = answer_doubt(
+                                    original_prompt=d_prompt,
+                                    original_response=d_resp,
+                                    doubt_history=history_for_llm,
+                                    new_query=query_to_process,
+                                )
+                                st.markdown(answer)
+                    add_doubt_message(user_id, thread_id, d_idx, "assistant", answer)
+                    st.rerun()

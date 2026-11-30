@@ -1,0 +1,35 @@
+{
+  "endpoints": {
+    "/health": {
+      "p50_ms": 1.2,
+      "p95_ms": 1.6
+    },
+    "/conversations": {
+      "p50_ms": 1.4,
+      "p95_ms": 2.0
+    },
+    "/system/stats": {
+      "p50_ms": 4.9,
+      "p95_ms": 5.3
+    },
+    "/library/reports": {
+      "p50_ms": 1.4,
+      "p95_ms": 1.8
+    },
+    "/discovery/categories": {
+      "p50_ms": 1.0,
+      "p95_ms": 1.5
+    }
+  },
+  "ttft": {
+    "greeting": {
+      "ttft_ms": 976.5
+    },
+    "web": {
+      "ttft_ms": 6690.4
+    },
+    "rag": {
+      "ttft_ms": 4517.6
+    }
+  }
+}

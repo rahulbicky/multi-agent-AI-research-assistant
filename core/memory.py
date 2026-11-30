@@ -138,22 +138,40 @@ def list_user_threads(user_id: str) -> list[str]:
     """
     Return all thread_ids that belong to a specific user.
 
-    Only threads whose composite key starts with ``{user_id}:`` are returned.
-    This prevents User A from seeing User B's conversations.
+    Queries SQLite directly so legacy/unrecognized checkpoint serialization rows
+    for other threads never break thread listing, and strictly scopes results
+    to ``{user_id}:`` to preserve user isolation.
     """
-    checkpointer = get_checkpointer()
     prefix = f"{user_id}:"
     threads: list[str] = []
+    conn = _get_connection()
 
     try:
-        for checkpoint in checkpointer.list(None):
-            composite = checkpoint.config["configurable"].get("thread_id", "")
-            if composite.startswith(prefix):
-                raw_thread_id = composite[len(prefix):]
-                if raw_thread_id not in threads:
-                    threads.append(raw_thread_id)
+        rows = conn.execute(
+            "SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id LIKE ?",
+            (f"{prefix}%",),
+        ).fetchall()
+        for (composite,) in rows:
+            if isinstance(composite, str) and composite.startswith(prefix):
+                raw_tid = composite[len(prefix):]
+                if raw_tid and raw_tid not in threads:
+                    threads.append(raw_tid)
     except Exception as exc:
-        logger.warning("Could not list threads for user %s: %s", user_id, exc)
+        logger.warning("Could not list threads from checkpoints for user %s: %s", user_id, exc)
+
+    try:
+        _ensure_title_table(conn)
+        title_rows = conn.execute(
+            "SELECT composite_thread_id FROM thread_titles WHERE composite_thread_id LIKE ? ORDER BY updated_at DESC",
+            (f"{prefix}%",),
+        ).fetchall()
+        for (composite,) in title_rows:
+            if isinstance(composite, str) and composite.startswith(prefix):
+                raw_tid = composite[len(prefix):]
+                if raw_tid and raw_tid not in threads:
+                    threads.append(raw_tid)
+    except Exception as exc:
+        logger.warning("Could not list threads from thread_titles for user %s: %s", user_id, exc)
 
     return threads
 

@@ -28,6 +28,16 @@ from core.research_store import (
     list_all_uploaded_documents,
     search_discovery_items,
 )
+from frontend.navigation import (
+    PAGE_AI_INTELLIGENCE_HUB,
+    PAGE_CHAT,
+    PAGE_HOME,
+    PAGE_INDIA_AI_DISCOVERY,
+    PAGE_RESEARCH_HISTORY,
+    PAGE_RESEARCH_LIBRARY,
+    PAGE_RESEARCH_WORKSPACE,
+    normalize_page_id,
+)
 
 SUGGESTED_SEARCH_TOPICS = [
     "Agentic AI",
@@ -39,7 +49,7 @@ SUGGESTED_SEARCH_TOPICS = [
 
 FEATURE_CARDS = [
     {
-        "page": "workspace",
+        "page": PAGE_RESEARCH_WORKSPACE,
         "key": "open_hub_workspace",
         "icon": "🔬",
         "title": "Research Workspace",
@@ -48,7 +58,7 @@ FEATURE_CARDS = [
         "cta": "Open Workspace →",
     },
     {
-        "page": "intelligence",
+        "page": PAGE_AI_INTELLIGENCE_HUB,
         "key": "open_hub_intelligence",
         "icon": "🌐",
         "title": "AI Intelligence Hub",
@@ -57,7 +67,7 @@ FEATURE_CARDS = [
         "cta": "Open Intelligence Hub →",
     },
     {
-        "page": "india_ai",
+        "page": PAGE_INDIA_AI_DISCOVERY,
         "key": "open_hub_india_ai",
         "icon": "🇮🇳",
         "title": "India AI Discovery",
@@ -66,7 +76,7 @@ FEATURE_CARDS = [
         "cta": "Open India AI Hub →",
     },
     {
-        "page": "library",
+        "page": PAGE_RESEARCH_LIBRARY,
         "key": "open_hub_library",
         "icon": "📚",
         "title": "Research Library",
@@ -75,7 +85,7 @@ FEATURE_CARDS = [
         "cta": "Open Research Library →",
     },
     {
-        "page": "history",
+        "page": PAGE_RESEARCH_HISTORY,
         "key": "open_hub_history",
         "icon": "🕘",
         "title": "Research History",
@@ -149,7 +159,9 @@ def _section_header(title: str, subtitle: str = "") -> None:
 
 
 def _navigate_to(page_id: str, subtab: str | None = None) -> None:
-    st.session_state["_active_page"] = page_id
+    canonical = normalize_page_id(page_id)
+    st.session_state["_active_page"] = canonical
+    st.session_state["_show_home"] = (canonical == PAGE_HOME)
     if subtab:
         st.session_state["_hub_subtab"] = subtab
     st.session_state["_active_doubt"] = None
@@ -157,7 +169,8 @@ def _navigate_to(page_id: str, subtab: str | None = None) -> None:
 
 
 def _trigger_prompt(prompt_text: str) -> None:
-    st.session_state["_active_page"] = "chat"
+    st.session_state["_active_page"] = PAGE_CHAT
+    st.session_state["_show_home"] = False
     st.session_state["_trigger_card_prompt"] = prompt_text
     st.rerun()
 
@@ -303,7 +316,7 @@ def render_homepage(
                 unsafe_allow_html=True,
             )
         if st.button("View All Papers →", key="view_all_papers_btn", use_container_width=True):
-            _navigate_to("intelligence", subtab="papers")
+            _navigate_to(PAGE_AI_INTELLIGENCE_HUB, subtab="papers")
 
     # Highlight 2: Global AI News
     with hl_cols[1]:
@@ -336,7 +349,7 @@ def render_homepage(
                 unsafe_allow_html=True,
             )
         if st.button("View All News →", key="view_all_news_btn", use_container_width=True):
-            _navigate_to("intelligence", subtab="news")
+            _navigate_to(PAGE_AI_INTELLIGENCE_HUB, subtab="news")
 
     # Highlight 3: India AI Announcement
     with hl_cols[2]:
@@ -366,7 +379,7 @@ def render_homepage(
             unsafe_allow_html=True,
         )
         if st.button("View All India AI →", key="view_all_india_btn", use_container_width=True):
-            _navigate_to("india_ai")
+            _navigate_to(PAGE_INDIA_AI_DISCOVERY)
 
     # ── 4. QUICK STATS (Real Database & Feed Counts) ──────────────────────
     _section_header(

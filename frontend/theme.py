@@ -10,7 +10,20 @@ containers, inputs, cards, chat bubbles, and the Contextual Doubt Window.
 
 from __future__ import annotations
 
+from functools import lru_cache
+from pathlib import Path
+
 import streamlit as st
+
+
+@lru_cache(maxsize=1)
+def _chat_css() -> str:
+    """Load the reference 'AI research workspace' CSS layer (chat.css)."""
+    path = Path(__file__).resolve().parent / "styles" / "chat.css"
+    try:
+        return path.read_text(encoding="utf-8")
+    except Exception:
+        return ""
 
 THEMES: dict[str, dict[str, str]] = {
     "light": {
@@ -1978,5 +1991,6 @@ def get_theme_css(
         .hero-title {{ font-size: 1.65rem; }}
         .hero-logo-ring {{ width: 56px; height: 56px; font-size: 1.5rem; }}
     }}
+    {_chat_css()}
     </style>
     """

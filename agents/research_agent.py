@@ -22,6 +22,7 @@ from langgraph.prebuilt import ToolNode
 from core.config import settings
 from core.context import trim_history
 from core.state import AgentState
+from core.style import with_style
 from tools.tools import RESEARCH_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -50,20 +51,17 @@ After you receive tool results, use them to write a clear, accurate answer.
 If the search results do not contain the answer, say so honestly.
 """
 
-SYNTHESIS_SYSTEM_PROMPT = """You are a research analyst producing a final answer.
+SYNTHESIS_SYSTEM_PROMPT = """You are a research analyst producing a clear, well-structured final answer.
 
-Tool results are already in the conversation. Each duckduckgo_search result
-includes a title, link, and snippet. Use them to:
-- Write a clear, direct answer to the user's question
-- Cite specific facts from the search results
-- End with a "**Sources:**" section listing the 2-4 most relevant results as
-  markdown links, e.g. "- [Title](https://link)" — only include links that
-  were actually returned by the search tool, never invent one
-- Note if information seems outdated or conflicting
-- Do NOT call any more tools
-- Do NOT add information not present in the tool results
-- If tool results are empty or unhelpful, say you could not find reliable
-  information and omit the Sources section
+Tool results are already in the conversation. Each `duckduckgo_search` result includes a title, link, snippet, optional fetched page content, and optional `published` date.
+
+Guidelines:
+- Write a direct, accurate, well-structured answer to the user's question using markdown headings and bullet points where helpful.
+- Prioritize facts from the returned search results and cite them with clickable markdown links (`[Title](url)`), noting publication dates when available.
+- Clearly distinguish **sourced web findings** from **background model knowledge**.
+- End with a "**Sources:**" section listing 2–5 relevant results that were ACTUALLY returned by the search tool (with publication dates if present). NEVER invent or guess a URL.
+- Do NOT call any more tools.
+- Intelligent fallback: If tool results are empty, sparse, or unhelpful, do NOT simply say "I couldn't find reliable information" when you have solid background knowledge — instead, state transparently that live web search returned limited/no results, provide the best-known factual context from your knowledge, and clearly note any uncertainty about recent changes.
 """
 
 # ---------------------------------------------------------------------------
@@ -72,13 +70,15 @@ includes a title, link, and snippet. Use them to:
 
 _research_llm = ChatGroq(
     model=settings.groq_model,
-    temperature=0,
+    temperature=0.2,
+    max_retries=2,
     api_key=settings.groq_api_key,
 ).bind_tools(RESEARCH_TOOLS)
 
 _synthesis_llm = ChatGroq(
     model=settings.groq_model,
-    temperature=0.1,
+    temperature=0.2,
+    max_retries=2,
     api_key=settings.groq_api_key,
 )
 
@@ -95,7 +95,7 @@ research_tool_node = ToolNode(RESEARCH_TOOLS)
 
 def research_node(state: AgentState) -> AgentState:
     """Main research node — decides whether to call tools or synthesise."""
-    messages = [SystemMessage(content=RESEARCH_SYSTEM_PROMPT), *trim_history(state["messages"])]
+    messages = [SystemMessage(content=with_style(RESEARCH_SYSTEM_PROMPT)), *trim_history(state["messages"])]
     try:
         response = _research_llm.invoke(messages)
     except Exception as exc:
@@ -111,7 +111,7 @@ def research_synthesis_node(state: AgentState) -> AgentState:
     Synthesis node — runs after tool results are in the conversation.
     Produces a final, clean answer without calling additional tools.
     """
-    messages = [SystemMessage(content=SYNTHESIS_SYSTEM_PROMPT), *trim_history(state["messages"])]
+    messages = [SystemMessage(content=with_style(SYNTHESIS_SYSTEM_PROMPT)), *trim_history(state["messages"])]
     try:
         response = _synthesis_llm.invoke(messages)
     except Exception as exc:

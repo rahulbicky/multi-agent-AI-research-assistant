@@ -1,0 +1,155 @@
+{
+  "rate": 1.0,
+  "rows": [
+    {
+      "id": "typo_pm",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "clean_pm",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "typo_news",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "hinglish_transformer",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "greeting",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "thanks",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "definition",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "comparison",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "math",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "coding",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "office_holder",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "news_query",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "price_query",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "policy_query",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "rag_question",
+      "type": "rag",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "doc_summary",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "empty_result",
+      "type": "empty",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "provider_failure",
+      "type": "failure",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "short_message",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "hinglish_news",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "multi_part",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "ambiguous",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "code_debug",
+      "type": "llm",
+      "pass": true,
+      "detail": "This is a direct answer with no preamble and clean **bold**."
+    },
+    {
+      "id": "current_events",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    },
+    {
+      "id": "evergreen",
+      "type": "search",
+      "pass": true,
+      "detail": "provider=mock results=1"
+    }
+  ]
+}

@@ -59,6 +59,7 @@ from core.research_store import (
     set_followed_topics,
     update_library_note,
 )
+from frontend.navigation import PAGE_CHAT, PAGE_HOME
 from tools.tools import ingest_document
 
 
@@ -90,7 +91,8 @@ def _status_css_class(status: str) -> str:
 
 def _render_page_header(title: str, subtitle: str) -> None:
     if st.button("←", key="back_to_home_btn", help="Back to Home", type="secondary"):
-        st.session_state["_active_page"] = "home"
+        st.session_state["_active_page"] = PAGE_HOME
+        st.session_state["_show_home"] = True
         st.session_state["_active_doubt"] = None
         st.session_state["_scroll_home_top"] = True
         st.rerun()
@@ -109,7 +111,8 @@ def _render_page_header(title: str, subtitle: str) -> None:
 
 
 def _launch_chat_prompt(prompt_text: str) -> None:
-    st.session_state["_active_page"] = "chat"
+    st.session_state["_active_page"] = PAGE_CHAT
+    st.session_state["_show_home"] = False
     st.session_state["_active_doubt"] = None
     st.session_state["_trigger_card_prompt"] = prompt_text
     st.rerun()

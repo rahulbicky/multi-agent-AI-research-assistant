@@ -1,0 +1,232 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Design System — Claude-inspired minimal clarity + Purple & Lavender identity
+   ──────────────────────────────────────────────────────────────────────────── */
+@layer base {
+  :root {
+    /* Light Theme: White & Soft Lavender surfaces, Dark Slate typography, Royal Purple accents */
+    --background: 258 60% 98.5%;        /* #FAF8FF */
+    --foreground: 250 28% 14%;          /* #1E1A2E Dark Slate */
+    --card: 0 0% 100%;                  /* #FFFFFF Crisp White */
+    --card-foreground: 250 28% 14%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 250 28% 14%;
+
+    --primary: 263 78% 54%;             /* #6D28D9 Royal Purple */
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 261 88% 95.5%;      /* #F1EAFF Soft Lavender highlight */
+
+    --secondary: 257 60% 95.5%;         /* #F1ECFD Lavender tint */
+    --secondary-foreground: 250 25% 22%;
+
+    --muted: 256 42% 95%;               /* #F1EEF9 */
+    --muted-foreground: 252 14% 43%;    /* #645E7D Muted Slate */
+
+    --accent: 272 78% 56%;              /* #9333EA Violet Accent */
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 72% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 155 62% 36%;
+    --doubt: 28 90% 48%;                /* Distinct warm amber-coral for Doubt Panel */
+
+    --border: 256 45% 90%;              /* #E4DCF7 Light Lavender border */
+    --input: 256 42% 88%;
+    --ring: 263 78% 54%;
+    --radius: 0.85rem;
+
+    --shadow-xs: 0 1px 2px 0 hsl(255 30% 20% / 0.04);
+    --shadow-sm: 0 2px 8px -2px hsl(255 35% 25% / 0.06);
+    --shadow-card: 0 4px 20px -6px hsl(258 45% 28% / 0.09), 0 1px 3px 0 hsl(258 30% 20% / 0.04);
+    --shadow-accent: 0 8px 24px -8px hsl(263 78% 54% / 0.35);
+    --shadow-composer: 0 8px 32px -8px hsl(260 40% 25% / 0.12), 0 2px 6px -1px hsl(260 30% 20% / 0.05);
+    --surface-gradient:
+      radial-gradient(1100px 520px at 20% -8%, hsl(264 85% 94% / 0.65), transparent 60%),
+      radial-gradient(900px 460px at 95% 0%, hsl(276 80% 94% / 0.50), transparent 55%);
+  }
+
+  .dark {
+    /* Dark Theme: Deep Charcoal background, White readable text, Purple & Lavender accents */
+    --background: 245 20% 8%;           /* #100F17 Deep Charcoal */
+    --foreground: 255 30% 95%;          /* #F2F0FA Crisp White */
+    --card: 247 20% 11.5%;              /* #181623 Elevated Charcoal */
+    --card-foreground: 255 30% 95%;
+    --popover: 247 22% 12.5%;
+    --popover-foreground: 255 30% 95%;
+
+    --primary: 263 85% 68%;             /* #9061F9 Luminous Purple */
+    --primary-foreground: 248 30% 8%;
+    --primary-soft: 263 40% 19%;        /* #292044 Soft Dark Lavender */
+
+    --secondary: 249 19% 16%;           /* #242131 */
+    --secondary-foreground: 255 25% 92%;
+
+    --muted: 249 18% 15.5%;
+    --muted-foreground: 252 14% 66%;    /* #9E97B5 */
+
+    --accent: 270 86% 74%;              /* #B78BFA Bright Lavender */
+    --accent-foreground: 248 30% 8%;
+
+    --destructive: 0 65% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 58% 50%;
+    --doubt: 30 92% 60%;
+
+    --border: 249 18% 20%;              /* #2D293E */
+    --input: 249 18% 22%;
+    --ring: 263 85% 68%;
+
+    --shadow-xs: 0 1px 2px 0 hsl(0 0% 0% / 0.25);
+    --shadow-sm: 0 2px 10px -2px hsl(0 0% 0% / 0.35);
+    --shadow-card: 0 8px 28px -10px hsl(0 0% 0% / 0.55), 0 1px 2px 0 hsl(0 0% 0% / 0.3);
+    --shadow-accent: 0 10px 28px -8px hsl(263 85% 60% / 0.40);
+    --shadow-composer: 0 10px 36px -8px hsl(0 0% 0% / 0.65), 0 0 0 1px hsl(263 60% 45% / 0.16);
+    --surface-gradient:
+      radial-gradient(1000px 520px at 18% -10%, hsl(264 65% 24% / 0.32), transparent 62%),
+      radial-gradient(850px 460px at 96% 0%, hsl(275 55% 22% / 0.24), transparent 55%);
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground font-body antialiased selection:bg-primary/20 selection:text-foreground;
+    background-image: var(--surface-gradient);
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-sans tracking-tight;
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-border/80;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-muted-foreground/40;
+  }
+}
+
+@layer components {
+  .surface-card {
+    @apply rounded-2xl border bg-card/90 shadow-card backdrop-blur-md transition-colors;
+  }
+
+  .brand-text {
+    @apply bg-brand-gradient bg-clip-text text-transparent;
+  }
+
+  .skeleton {
+    @apply relative overflow-hidden bg-muted;
+  }
+  .skeleton::after {
+    content: "";
+    @apply absolute inset-0 animate-shimmer;
+    background: linear-gradient(90deg, transparent, hsl(var(--primary) / 0.08), transparent);
+    transform: translateX(-100%);
+  }
+}
+
+/* ── Claude-inspired conversational prose typography ───────────────────────── */
+.prose-chat {
+  @apply text-[15.5px] leading-[1.72] text-foreground;
+}
+.prose-chat > *:first-child {
+  margin-top: 0;
+}
+.prose-chat > *:last-child {
+  margin-bottom: 0;
+}
+.prose-chat p {
+  @apply my-3;
+}
+.prose-chat h1 {
+  @apply mt-6 mb-2.5 text-xl font-bold tracking-tight;
+}
+.prose-chat h2 {
+  @apply mt-5 mb-2 text-lg font-semibold tracking-tight;
+}
+.prose-chat h3 {
+  @apply mt-4 mb-1.5 text-base font-semibold;
+}
+.prose-chat ul {
+  @apply my-2.5 list-disc space-y-1.5 pl-5;
+}
+.prose-chat ol {
+  @apply my-2.5 list-decimal space-y-1.5 pl-5;
+}
+.prose-chat li > p {
+  @apply my-1;
+}
+.prose-chat a {
+  @apply font-medium text-primary underline decoration-primary/35 underline-offset-2 transition-colors hover:decoration-primary;
+}
+.prose-chat blockquote {
+  @apply my-3 rounded-r-lg border-l-4 border-primary/50 bg-primary-soft/40 py-2 pl-4 pr-3 italic text-muted-foreground;
+}
+.prose-chat hr {
+  @apply my-5 border-border;
+}
+.prose-chat code:not(pre code) {
+  @apply rounded-md border border-primary/15 bg-primary-soft/70 px-1.5 py-0.5 font-mono text-[0.84em] font-medium text-primary;
+}
+.prose-chat pre {
+  @apply m-0 overflow-x-auto bg-[#13111c] p-4 font-mono text-[13px] leading-[1.6] text-slate-100;
+}
+.prose-chat table {
+  @apply my-4 w-full border-collapse overflow-hidden rounded-lg border text-sm;
+}
+.prose-chat th,
+.prose-chat td {
+  @apply border border-border px-3 py-2 text-left;
+}
+.prose-chat th {
+  @apply bg-secondary/70 font-semibold text-foreground;
+}
+
+/* highlight.js syntax theme tuned for crisp dark code frames */
+.hljs-comment,
+.hljs-quote {
+  color: #7c7498;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal {
+  color: #c084fc;
+}
+.hljs-string,
+.hljs-number,
+.hljs-attr {
+  color: #86efac;
+}
+.hljs-function,
+.hljs-title,
+.hljs-class .hljs-title {
+  color: #93c5fd;
+}
+.hljs-variable,
+.hljs-template-variable {
+  color: #fda4af;
+}
+.hljs-type,
+.hljs-built_in {
+  color: #67e8f9;
+}

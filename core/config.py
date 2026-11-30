@@ -116,12 +116,49 @@ class Settings:
         default_factory=lambda: float(os.getenv("INDIA_AI_REFRESH_HOURS", "4"))
     )
 
-    # ── App behaviour ────────────────────────────────────────────────────────
+    # ── App & HTTPS deployment settings ──────────────────────────────────────
+    app_domain: str = field(
+        default_factory=lambda: os.getenv("APP_DOMAIN", "localhost")
+    )
+    cors_origins: str = field(
+        default_factory=lambda: os.getenv("CORS_ORIGINS", "*")
+    )
     log_level: str = field(
         default_factory=lambda: os.getenv("LOG_LEVEL", "INFO").upper()
     )
     max_pdf_size_mb: int = field(
         default_factory=lambda: int(os.getenv("MAX_PDF_SIZE_MB", "50"))
+    )
+
+    # ── Backend/Frontend split (FastAPI + thin Streamlit) ────────────────────
+    api_url: str = field(
+        default_factory=lambda: os.getenv("API_URL", "http://127.0.0.1:8000/api")
+    )
+    internal_token: Optional[str] = field(
+        default_factory=lambda: os.getenv("INTERNAL_TOKEN") or None
+    )
+    groq_router_model: Optional[str] = field(
+        default_factory=lambda: os.getenv("GROQ_ROUTER_MODEL") or None
+    )
+
+    # ── Web search ───────────────────────────────────────────────────────────
+    search_region: str = field(
+        default_factory=lambda: os.getenv("SEARCH_REGION", "in-en")
+    )
+    search_timeout: float = field(
+        default_factory=lambda: float(os.getenv("SEARCH_TIMEOUT", "7"))
+    )
+    search_backends: str = field(
+        default_factory=lambda: os.getenv("SEARCH_BACKENDS", "auto,yahoo")
+    )
+    timezone: str = field(
+        default_factory=lambda: os.getenv("TIMEZONE", "Asia/Kolkata")
+    )
+    tavily_api_key: Optional[str] = field(
+        default_factory=lambda: os.getenv("TAVILY_API_KEY") or None
+    )
+    local_single_user: bool = field(
+        default_factory=lambda: os.getenv("LOCAL_SINGLE_USER", "false").lower() == "true"
     )
 
     def validate(self) -> None:

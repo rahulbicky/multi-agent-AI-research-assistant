@@ -1,0 +1,41 @@
+# HTTPS deployment override.
+#
+# Puts Caddy in front of the API to terminate TLS with automatic certificates
+# from Let's Encrypt, and stops publishing the plain HTTP port directly.
+#
+# Usage:
+#   APP_DOMAIN=research.example.com \
+#     docker compose -f docker-compose.yml -f deploy/docker-compose.https.yml up -d --build
+#
+# Then open https://research.example.com (DNS A/AAAA record must point to this host,
+# and ports 80 + 443 must be reachable for certificate issuance).
+
+services:
+  api:
+    # Do not expose the container's 8000 port to the host; only Caddy reaches it.
+    ports: !override []
+    expose:
+      - "8000"
+    environment:
+      # Restrict CORS to the public HTTPS origin
+      - CORS_ORIGINS=https://${APP_DOMAIN}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: ai_research_caddy
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      - APP_DOMAIN=${APP_DOMAIN}
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

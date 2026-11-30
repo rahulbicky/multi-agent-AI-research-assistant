@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / web build artifacts (rebuilt inside the image)
+node_modules/
+web/node_modules/
+web/dist/
+
+# Local state, databases & secrets
+.git/
+.gitignore
+.env
+chatbot.db
+chatbot.db-*
+data/
+.streamlit/secrets.toml
+
+# Editor / tooling / scratch
+.kilo/
+.kilo2/
+scratch/
+.vscode/
+.idea/

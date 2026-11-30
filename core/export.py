@@ -82,3 +82,60 @@ def export_to_txt(messages: List[Dict[str, Any]], title: str = "Conversation") -
 
     return "\n".join(lines)
 
+
+def export_to_docx(messages: List[Dict[str, Any]], title: str = "Conversation") -> bytes:
+    """Export conversation to DOCX bytes. Requires python-docx (optional)."""
+    try:
+        from docx import Document  # type: ignore
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError("DOCX export requires 'python-docx'. Install it with: pip install python-docx") from exc
+
+    import io
+
+    doc = Document()
+    doc.add_heading(title, level=0)
+    for msg in messages:
+        role = msg.get("role", "unknown")
+        content = (msg.get("content") or "").strip()
+        agent = msg.get("agent_name")
+        if role == "user":
+            doc.add_heading("User", level=2)
+            doc.add_paragraph(content)
+        elif role == "assistant":
+            doc.add_heading(f"Assistant{f' ({agent})' if agent else ''}", level=2)
+            doc.add_paragraph(content)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def export_to_pdf(messages: List[Dict[str, Any]], title: str = "Conversation") -> bytes:
+    """Export conversation to PDF bytes. Requires reportlab (optional)."""
+    try:
+        from reportlab.lib.pagesizes import A4  # type: ignore
+        from reportlab.lib.styles import getSampleStyleSheet  # type: ignore
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer  # type: ignore
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError("PDF export requires 'reportlab'. Install it with: pip install reportlab") from exc
+
+    import html
+    import io
+
+    styles = getSampleStyleSheet()
+    story = [Paragraph(html.escape(title), styles["Title"]), Spacer(1, 8)]
+    for msg in messages:
+        role = msg.get("role", "unknown")
+        content = (msg.get("content") or "").strip()
+        agent = msg.get("agent_name")
+        safe_html = html.escape(content).replace("\n", "<br/>")
+        if role == "user":
+            story.append(Paragraph("User", styles["Heading2"]))
+            story.append(Paragraph(safe_html, styles["Normal"]))
+        elif role == "assistant":
+            story.append(Paragraph(html.escape(f"Assistant{f' ({agent})' if agent else ''}"), styles["Heading2"]))
+            story.append(Paragraph(safe_html, styles["Normal"]))
+        story.append(Spacer(1, 6))
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4).build(story)
+    return buf.getvalue()
+

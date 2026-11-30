@@ -1,0 +1,4 @@
+<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+<entry><title>Fixture Paper Alpha</title><id>https://arxiv.org/abs/1234.5678</id><summary>Recorded abstract about alpha.</summary><published>2026-01-01T00:00:00Z</published></entry>
+<entry><title>Fixture Paper Beta</title><id>https://arxiv.org/abs/2222.3333</id><summary>Recorded abstract about beta.</summary><published>2026-02-01T00:00:00Z</published></entry>
+</feed>

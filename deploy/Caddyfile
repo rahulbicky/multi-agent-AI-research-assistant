@@ -1,0 +1,27 @@
+# Caddy automatically provisions and renews TLS certificates from Let's Encrypt
+# for the domain provided in the APP_DOMAIN environment variable.
+# No manual certificate management is required.
+#
+# Run with:
+#   APP_DOMAIN=research.example.com \
+#     docker compose -f docker-compose.yml -f deploy/docker-compose.https.yml up -d --build
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	# Reverse proxy to the FastAPI app (serves both the API and the React SPA)
+	reverse_proxy api:8000
+
+	# Basic security headers
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

@@ -33,6 +33,7 @@ VALID_ROUTES = {"general", "research", "rag", "coding"}
 _router_llm = ChatGroq(
     model=settings.groq_model,
     temperature=0,
+    max_retries=2,
     api_key=settings.groq_api_key,
 )
 
@@ -40,37 +41,33 @@ _router_llm = ChatGroq(
 # Classification prompt
 # ---------------------------------------------------------------------------
 
-SUPERVISOR_SYSTEM_PROMPT = """You are a routing agent for an AI assistant system.
-Your ONLY job is to classify the user's message into exactly one of these categories:
+SUPERVISOR_SYSTEM_PROMPT = """You are an intelligent query router for a multi-agent AI assistant.
+Classify the user's message into EXACTLY ONE of these four specialist agents:
 
-  research  - REQUIRED for ANY question about:
-               • current office holders (Prime Minister, Chief Minister, President, CEO, etc.)
-               • current political positions or appointments
-               • latest news, recent events, today's happenings
-               • current prices (stocks, crypto, commodities, fuel)
-               • current sports scores, standings, results
-               • recent releases (movies, software, products)
-               • current company information
-               • any fact that may have changed recently
-               • anything with words: current, latest, recent, now, today, new, 2024, 2025, 2026
+  general   - General knowledge, conceptual explanations, mathematics, logical reasoning,
+               writing assistance, education/learning, casual conversation, AND straightforward
+               current-fact lookups (e.g., "What is machine learning?", "Explain Transformer
+               architecture", "Who is the current Prime Minister of India?", "What is 24 * 17?").
+               The General Agent has web search and calculator tools for factual lookups.
 
-  rag       - Questions about an uploaded document, PDF, Word doc, text file, notes, or file.
-               Signals: "the document", "the PDF", "the docx", "in the file", "in the notes",
-               "according to", "in the report", "what does it say", "summarize".
+  research  - Deep multi-source research, latest news/industry developments, recent AI breakthroughs,
+               literature/paper comparisons, stock/market analysis, and multi-step investigations
+               (e.g., "Latest developments in Agentic AI?", "What is happening in global AI research?",
+               "Latest AI developments in India", "Compare RLHF vs DPO").
 
-  coding    - Programming, code generation, debugging, algorithms, technical
-               implementation, any question involving writing or reading code.
+  rag       - Questions about uploaded documents, PDFs, DOCX, TXT, MD, CSV, XLSX, PPTX, code files,
+               or uploaded images (e.g., "Explain this uploaded PDF", "Summarize the document",
+               "Compare these two uploaded papers", "Describe this uploaded image", "What does page 4 say?").
 
-  general   - ONLY for: casual conversation, greetings, opinions, timeless facts
-               (e.g. "what is gravity", "explain recursion", "what is Python").
-               Do NOT use this for anything that might need current information.
+  coding    - Programming, code generation, debugging, refactoring, algorithms, data structures,
+               SQL/shell scripts, or code review (e.g., "Write a Python binary search program",
+               "Debug this Python function", "Explain time complexity of quicksort").
 
-IMPORTANT RULES:
-- When in doubt between 'general' and 'research', always choose 'research'.
-- Questions about WHO currently holds ANY position ALWAYS go to 'research'.
-- Questions about ANY country's government, politics, leadership go to 'research'.
-
-Respond with EXACTLY ONE WORD — the category name. No punctuation, no explanation.
+ROUTING RULES:
+- Do NOT send simple factual or conceptual questions to 'research' — use 'general'.
+- Use 'research' specifically for deep investigations, latest news/trends, and multi-source synthesis.
+- If the user refers to an uploaded file, PDF, image, or document, choose 'rag'.
+- Respond with EXACTLY ONE WORD: general, research, rag, or coding. No punctuation or explanation.
 """
 
 
@@ -95,8 +92,15 @@ def supervisor_node(state: AgentState) -> AgentState:
     """
     Inspect the last human message and route to the correct agent.
 
+    If `preferred_agent` is explicitly set (from UI tool selection), validate
+    and honor it deterministically; otherwise classify with Groq.
     Sets state["next_agent"] to one of: general | research | rag | coding
     """
+    preferred = (state.get("preferred_agent") or "").strip().lower()
+    if preferred in VALID_ROUTES:
+        logger.info("Supervisor honored explicit tool mode → %s", preferred)
+        return {**state, "next_agent": preferred, "preferred_agent": None}
+
     messages = state.get("messages", [])
 
     # Find the last human message for classification
@@ -113,7 +117,27 @@ def supervisor_node(state: AgentState) -> AgentState:
     # A short slice of recent turns helps route follow-up questions
     # ("what about last year?") that only make sense with context.
     context = recent_exchange_summary(messages)
+    has_docs = False
+    try:
+        from tools.tools import get_retriever
+        uid = state.get("user_id", "")
+        tid = state.get("thread_id", "")
+        if uid and tid:
+            has_docs = get_retriever(uid, tid) is not None
+    except Exception:
+        has_docs = False
+
     prompt_messages = [SystemMessage(content=SUPERVISOR_SYSTEM_PROMPT)]
+    if has_docs:
+        prompt_messages.append(
+            SystemMessage(
+                content=(
+                    "Session state: The user has uploaded document(s) or image(s) in this thread. "
+                    "If the message refers to the uploaded file(s), PDF, image, methodology, limitations, "
+                    "or asks to summarize/compare them, route to 'rag'."
+                )
+            )
+        )
     if context:
         prompt_messages.append(
             SystemMessage(content=f"Recent conversation context (for reference only):\n{context}")

@@ -19,11 +19,10 @@ from __future__ import annotations
 import logging
 
 from langchain_core.messages import AIMessage, SystemMessage
-from langchain_groq import ChatGroq
 from langgraph.prebuilt import ToolNode
 
-from core.config import settings
 from core.context import trim_history
+from core.llm import FallbackChatModel
 from core.state import AgentState
 from core.style import with_style
 from tools.tools import CODING_TOOLS
@@ -59,11 +58,11 @@ Use the calculator tool for any arithmetic you need to verify.
 # LLM + tools
 # ---------------------------------------------------------------------------
 
-_coding_llm = ChatGroq(
-    model=settings.groq_model,
-    temperature=0.15,   # Slight creativity for code, but mostly deterministic
-    api_key=settings.groq_api_key,
-).bind_tools(CODING_TOOLS)
+_coding_llm = FallbackChatModel(
+    temperature=0.15,
+    tools=CODING_TOOLS,
+    max_retries=1,
+)
 
 coding_tool_node = ToolNode(CODING_TOOLS)
 

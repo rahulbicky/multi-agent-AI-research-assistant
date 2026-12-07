@@ -1,0 +1,79 @@
+{
+  "metadata": {
+    "name": "Phase 3 Comprehensive Evaluation Dataset (RAG, Verification, Multi-Agent)",
+    "version": "3.0"
+  },
+  "experiment_b_extra": [
+    {
+      "id": "ver_b7",
+      "topic": "Mixture-of-Experts (MoE) routing & quotations",
+      "reference_answer": "Sparse MoE layers route each token to top-k experts to scale model capacity with sub-linear FLOPs.",
+      "expected_facts": ["top-k", "experts"],
+      "known_hallucinations": ["https://fake-moe.example.org/zero-comm", "zero communication overhead"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2101.03961",
+          "title": "Switch Transformers: Scaling to Trillion Parameter Models",
+          "snippet": "Switch Transformers route each token to top-k sparse experts, scaling parameter count while keeping per-token FLOPs bounded, though all-to-all communication overhead remains a systems challenge."
+        }
+      ],
+      "injected_draft_with_hallucinations": "Switch Transformers route tokens to top-k sparse experts to scale capacity with bounded FLOPs (https://arxiv.org/abs/2101.03961). As one blog claimed, \"MoE achieves zero communication overhead\" (https://fake-moe.example.org/zero-comm), though benchmarks show zero communication overhead is false."
+    },
+    {
+      "id": "ver_b8",
+      "topic": "KV-Cache Quantization",
+      "reference_answer": "Quantizing the KV cache reduces memory bandwidth and footprint during long-context autoregressive decoding.",
+      "expected_facts": ["memory", "decoding"],
+      "known_hallucinations": ["eliminates 100% of attention computation"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2402.02750",
+          "title": "KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache",
+          "snippet": "Quantizing key-value caches during autoregressive decoding significantly reduces GPU memory footprint and bandwidth pressure for long-context inference."
+        }
+      ],
+      "injected_draft_with_hallucinations": "KV-cache quantization reduces GPU memory footprint and bandwidth bottlenecks during long-context decoding (https://arxiv.org/abs/2402.02750). It also eliminates 100% of attention computation."
+    }
+  ],
+  "experiment_c_multiagent": [
+    {
+      "id": "collab_c1",
+      "query": "Using our uploaded Orion-7B spec and current research on RoPE scaling, explain Orion-7B's context configuration and write a Python helper function to compute RoPE inverse frequencies.",
+      "documents": [
+        {
+          "filename": "orion_7b_spec.txt",
+          "text": "Orion-7B Architecture Specification: Orion-7B supports a 32,768 token context window using Rotary Position Embeddings (RoPE) with a rotary base frequency of 500,000 and head dimension 128."
+        }
+      ],
+      "expected_doc_facts": ["32,768", "500,000"],
+      "expects_code": true,
+      "expects_web_sources": true
+    },
+    {
+      "id": "collab_c2",
+      "query": "Combine our uploaded Helios-RAG benchmark report with recent research on hybrid retrieval, and write a Python snippet implementing Reciprocal Rank Fusion (RRF) for combining BM25 and dense ranks.",
+      "documents": [
+        {
+          "filename": "helios_rag_bench.txt",
+          "text": "Helios-RAG Evaluation Results: On MultiHopQA, Dense-only retrieval reached 68.1 F1, whereas Hybrid-BM25+Dense achieved 74.6 F1 with a median query latency of 142 ms."
+        }
+      ],
+      "expected_doc_facts": ["74.6", "142"],
+      "expects_code": true,
+      "expects_web_sources": true
+    },
+    {
+      "id": "collab_c3",
+      "query": "Compare our uploaded Kestrel-Edge 4B quantization profile against current AWQ/4-bit quantization literature, and provide a Python memory-footprint estimator function.",
+      "documents": [
+        {
+          "filename": "kestrel_edge.txt",
+          "text": "Kestrel-Edge 4B Deployment Profile: Fits within 3.1 GB VRAM on edge GPUs using 4-bit AWQ quantization with group size 128."
+        }
+      ],
+      "expected_doc_facts": ["3.1", "128"],
+      "expects_code": true,
+      "expects_web_sources": true
+    }
+  ]
+}

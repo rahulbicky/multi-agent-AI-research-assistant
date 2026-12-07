@@ -491,18 +491,41 @@ def is_in_library(
     return row is not None
 
 
-def update_library_note(lib_id: str, notes: str, db_path: Optional[str] = None) -> None:
+def update_library_note(
+    lib_id: str,
+    notes: str,
+    workspace_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
     conn = _get_conn(db_path)
     with _STORE_LOCK:
         with conn:
-            conn.execute("UPDATE research_library SET notes = ? WHERE lib_id = ?", (notes, lib_id))
+            if workspace_id:
+                cur = conn.execute(
+                    "UPDATE research_library SET notes = ? WHERE lib_id = ? AND workspace_id = ?",
+                    (notes, lib_id, workspace_id),
+                )
+            else:
+                cur = conn.execute("UPDATE research_library SET notes = ? WHERE lib_id = ?", (notes, lib_id))
+            return cur.rowcount > 0
 
 
-def remove_from_library(lib_id: str, db_path: Optional[str] = None) -> None:
+def remove_from_library(
+    lib_id: str,
+    workspace_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
     conn = _get_conn(db_path)
     with _STORE_LOCK:
         with conn:
-            conn.execute("DELETE FROM research_library WHERE lib_id = ?", (lib_id,))
+            if workspace_id:
+                cur = conn.execute(
+                    "DELETE FROM research_library WHERE lib_id = ? AND workspace_id = ?",
+                    (lib_id, workspace_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM research_library WHERE lib_id = ?", (lib_id,))
+            return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -576,11 +599,44 @@ def list_research_reports(
     return out
 
 
-def delete_research_report(report_id: str, db_path: Optional[str] = None) -> None:
+def get_research_report(
+    report_id: str,
+    workspace_id: str = "default",
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    """Fetch a single research report by ID and workspace (no row limit)."""
+    conn = _get_conn(db_path)
+    with _STORE_LOCK:
+        row = conn.execute(
+            "SELECT * FROM research_reports WHERE report_id = ? AND workspace_id = ?",
+            (report_id, workspace_id),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    try:
+        item["sources"] = json.loads(item.get("sources_json") or "[]")
+    except Exception:
+        item["sources"] = []
+    return item
+
+
+def delete_research_report(
+    report_id: str,
+    workspace_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
     conn = _get_conn(db_path)
     with _STORE_LOCK:
         with conn:
-            conn.execute("DELETE FROM research_reports WHERE report_id = ?", (report_id,))
+            if workspace_id:
+                cur = conn.execute(
+                    "DELETE FROM research_reports WHERE report_id = ? AND workspace_id = ?",
+                    (report_id, workspace_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM research_reports WHERE report_id = ?", (report_id,))
+            return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -634,11 +690,22 @@ def list_research_notes(workspace_id: str = "default", db_path: Optional[str] = 
     return [dict(r) for r in rows]
 
 
-def delete_research_note(note_id: str, db_path: Optional[str] = None) -> None:
+def delete_research_note(
+    note_id: str,
+    workspace_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
     conn = _get_conn(db_path)
     with _STORE_LOCK:
         with conn:
-            conn.execute("DELETE FROM research_notes WHERE note_id = ?", (note_id,))
+            if workspace_id:
+                cur = conn.execute(
+                    "DELETE FROM research_notes WHERE note_id = ? AND workspace_id = ?",
+                    (note_id, workspace_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM research_notes WHERE note_id = ?", (note_id,))
+            return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -685,22 +752,45 @@ def list_research_projects(workspace_id: str = "default", db_path: Optional[str]
     return [dict(r) for r in rows]
 
 
-def rename_research_project(project_id: str, name: str, db_path: Optional[str] = None) -> None:
+def rename_research_project(
+    project_id: str,
+    name: str,
+    workspace_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
     now = datetime.now(timezone.utc).isoformat()
     conn = _get_conn(db_path)
     with _STORE_LOCK:
         with conn:
-            conn.execute(
-                "UPDATE research_projects SET name = ?, updated_at = ? WHERE project_id = ?",
-                (name.strip(), now, project_id),
-            )
+            if workspace_id:
+                cur = conn.execute(
+                    "UPDATE research_projects SET name = ?, updated_at = ? WHERE project_id = ? AND workspace_id = ?",
+                    (name.strip(), now, project_id, workspace_id),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE research_projects SET name = ?, updated_at = ? WHERE project_id = ?",
+                    (name.strip(), now, project_id),
+                )
+            return cur.rowcount > 0
 
 
-def delete_research_project(project_id: str, db_path: Optional[str] = None) -> None:
+def delete_research_project(
+    project_id: str,
+    workspace_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
     conn = _get_conn(db_path)
     with _STORE_LOCK:
         with conn:
-            conn.execute("DELETE FROM research_projects WHERE project_id = ?", (project_id,))
+            if workspace_id:
+                cur = conn.execute(
+                    "DELETE FROM research_projects WHERE project_id = ? AND workspace_id = ?",
+                    (project_id, workspace_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM research_projects WHERE project_id = ?", (project_id,))
+            return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -830,13 +920,14 @@ def count_uploaded_documents(current_docs: Optional[List[dict]] = None) -> int:
     return len(seen)
 
 
-def list_all_uploaded_documents() -> List[dict]:
-    """Return metadata for all persisted uploaded documents across vector stores."""
+def list_all_uploaded_documents(user_id: Optional[str] = None) -> List[dict]:
+    """Return metadata for persisted uploaded documents, scoped by user_id when provided."""
     docs: List[dict] = []
     vs_root = Path(settings.vector_store_dir)
     if not vs_root.exists():
         return docs
-    for meta_file in sorted(vs_root.glob("*/*/metadata.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+    pattern = f"{re.sub(r'[^a-zA-Z0-9_\\-]', '_', user_id)}/*/metadata.json" if user_id else "*/*/metadata.json"
+    for meta_file in sorted(vs_root.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             entries = json.loads(meta_file.read_text(encoding="utf-8"))
             if isinstance(entries, list):

@@ -1,45 +1,41 @@
-# syntax=docker/dockerfile:1
-# Multi-Agent AI Research Assistant — production image
-# Builds the React SPA, then serves the API + SPA from a single FastAPI process.
+# Multi-stage production Dockerfile (React SPA + FastAPI Backend)
 
-# ── Stage 1: build the React SPA ─────────────────────────────────────────────
-FROM node:20-alpine AS webbuild
-WORKDIR /web
+FROM node:20-alpine AS web-build
+WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# ── Stage 2: Python runtime (serves API + built SPA) ─────────────────────────
-FROM python:3.11-slim
-
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    DEBIAN_FRONTEND=noninteractive
+FROM python:3.11-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000
 
 WORKDIR /app
 
-# System dependencies (gcc for wheels, curl for the healthcheck)
-RUN apt-get update && apt-get install -y --no-install-recommends gcc curl \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Python dependencies first (layer caching)
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Application code
-COPY . .
+COPY agents/ ./agents/
+COPY backend/ ./backend/
+COPY core/ ./core/
+COPY tools/ ./tools/
+COPY --from=web-build /app/web/dist ./web/dist
 
-# Built SPA from the web build stage (overrides any host copy)
-COPY --from=webbuild /web/dist ./web/dist
+RUN useradd -m -u 10001 appuser \
+    && mkdir -p /app/data/vector_stores /app/data/feeds_cache \
+    && chown -R appuser:appuser /app
 
-# Persistent data directory (DB, FAISS indexes, feed cache)
-RUN mkdir -p /app/data
-
+USER appuser
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 \
-    CMD curl -f http://localhost:8000/api/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/api/health || exit 1
 
 CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

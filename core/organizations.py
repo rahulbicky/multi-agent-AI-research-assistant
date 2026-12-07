@@ -12,6 +12,7 @@ with a 6-hour TTL and non-blocking background refresh.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -32,6 +33,32 @@ from core.discovery import (
 from core.research_store import load_discovery_feed, save_discovery_feed
 
 logger = logging.getLogger(__name__)
+
+_ORG_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="org-feed")
+_ORG_LOCK = threading.Lock()
+_ORG_REFRESHING = False
+
+
+def _trigger_bg_org_refresh() -> bool:
+    """Start a background organization feed refresh if one is not already running."""
+    global _ORG_REFRESHING
+    with _ORG_LOCK:
+        if _ORG_REFRESHING:
+            return False
+        _ORG_REFRESHING = True
+
+    def _run() -> None:
+        global _ORG_REFRESHING
+        try:
+            collect_organizations_feed()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Background organization refresh failed: %s", exc)
+        finally:
+            with _ORG_LOCK:
+                _ORG_REFRESHING = False
+
+    _ORG_EXECUTOR.submit(_run)
+    return True
 
 ORGANIZATIONS: List[dict] = [
     # Space & Scientific
@@ -222,11 +249,11 @@ def get_organizations_feed(force_refresh: bool = False, blocking: bool = False) 
 
     if stored:
         # Return stale cache immediately while refreshing in background
-        ThreadPoolExecutor(max_workers=1).submit(collect_organizations_feed)
+        _trigger_bg_org_refresh()
         return {**stored, "from_cache": True, "stale": True}
 
     # First-time empty fallback: return registry skeleton immediately + kick off background fill
-    ThreadPoolExecutor(max_workers=1).submit(collect_organizations_feed)
+    _trigger_bg_org_refresh()
     return {
         "feed_name": ORG_FEED_NAME,
         "last_updated_iso": "",

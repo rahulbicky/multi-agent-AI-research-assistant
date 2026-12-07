@@ -1,0 +1,206 @@
+{
+  "metadata": {
+    "name": "Phase 2 Hallucination Prevention & RAG Accuracy Evaluation Dataset",
+    "version": "2.0",
+    "note": "Expanded independent evaluation dataset separated from development examples (tests/eval_set.yaml)."
+  },
+  "experiment_a_rag": [
+    {
+      "id": "rag_a1",
+      "question": "In the Orion-7B technical note, what is the exact context window length and which rotary base frequency is used?",
+      "reference_answer": "Orion-7B uses a 32,768 token context window and a RoPE rotary base frequency of 500,000.",
+      "expected_facts": ["32,768", "500,000"],
+      "documents": [
+        {
+          "filename": "orion_7b_spec.txt",
+          "text": "Orion-7B Architecture Specification: Orion-7B is a 7.2B parameter decoder-only transformer trained with grouped-query attention (8 KV heads, 32 query heads). It supports a 32,768 token context window using Rotary Position Embeddings (RoPE) with a base frequency of 500,000."
+        },
+        {
+          "filename": "unrelated_notes.txt",
+          "text": "Quarterly logistics memo: warehouse inventory audits occur on the first Monday of each quarter."
+        }
+      ]
+    },
+    {
+      "id": "rag_a2",
+      "question": "According to the Helios-RAG benchmark report, what F1 score did Hybrid-BM25+Dense achieve on MultiHopQA and what was the median query latency?",
+      "reference_answer": "Hybrid-BM25+Dense achieved 74.6 F1 on MultiHopQA with a median query latency of 142 ms.",
+      "expected_facts": ["74.6", "142"],
+      "documents": [
+        {
+          "filename": "helios_rag_bench.txt",
+          "text": "Helios-RAG Evaluation Results: On MultiHopQA, Dense-only retrieval reached 68.1 F1 (118 ms median latency), whereas Hybrid-BM25+Dense achieved 74.6 F1 with a median query latency of 142 ms."
+        }
+      ]
+    },
+    {
+      "id": "rag_a3",
+      "question": "What are the two mandatory retention limits specified in the AuraVault Data Governance Policy?",
+      "reference_answer": "Raw session logs must be purged after 30 days, and anonymized audit trails are retained for 365 days.",
+      "expected_facts": ["30 days", "365 days"],
+      "documents": [
+        {
+          "filename": "auravault_policy.txt",
+          "text": "AuraVault Data Governance Policy Section 4: Raw session logs must be purged after 30 days. Anonymized audit trails are retained for 365 days for compliance verification."
+        }
+      ]
+    },
+    {
+      "id": "rag_a4",
+      "question": "Which optimizer and peak learning rate were used to fine-tune PulseMed-NER?",
+      "reference_answer": "PulseMed-NER was fine-tuned using AdamW with a peak learning rate of 2e-5 and linear warmup over 10% of steps.",
+      "expected_facts": ["AdamW", "2e-5"],
+      "documents": [
+        {
+          "filename": "pulsemed_training.txt",
+          "text": "PulseMed-NER Training Details: We fine-tuned the biomedical NER checkpoint for 5 epochs using the AdamW optimizer (weight decay 0.01) with a peak learning rate of 2e-5 and linear warmup over 10% of training steps."
+        }
+      ]
+    },
+    {
+      "id": "rag_a5",
+      "question": "What is the maximum payload size allowed by the Zephyr Telemetry Gateway per batch?",
+      "reference_answer": "The Zephyr Telemetry Gateway rejects batches larger than 4 MB.",
+      "expected_facts": ["4 MB"],
+      "documents": [
+        {
+          "filename": "zephyr_gateway.txt",
+          "text": "Zephyr Telemetry Gateway API Limits: Clients may stream up to 500 events per request, and the maximum payload size per batch is strictly 4 MB."
+        }
+      ]
+    },
+    {
+      "id": "rag_a6",
+      "question": "What quantization bit-width and group size are used in the Kestrel-Edge 4B deployment profile?",
+      "reference_answer": "Kestrel-Edge 4B uses 4-bit AWQ quantization with a group size of 128.",
+      "expected_facts": ["4-bit", "128"],
+      "documents": [
+        {
+          "filename": "kestrel_edge.txt",
+          "text": "Kestrel-Edge 4B Deployment Profile: To fit within 3.1 GB VRAM on edge GPUs, Kestrel-Edge 4B is quantized using 4-bit AWQ with a group size of 128."
+        }
+      ]
+    },
+    {
+      "id": "rag_a7",
+      "question": "In the VectorMesh Indexer report, what HNSW M and efConstruction parameters were selected?",
+      "reference_answer": "VectorMesh Indexer uses HNSW with M=32 and efConstruction=200.",
+      "expected_facts": ["32", "200"],
+      "documents": [
+        {
+          "filename": "vectormesh_config.txt",
+          "text": "VectorMesh Indexer Tuning: After sweeping index recall vs memory, production shards use HNSW with M=32 and efConstruction=200, achieving 0.96 recall@10."
+        }
+      ]
+    },
+    {
+      "id": "rag_a8",
+      "question": "What maximum image resolution and batch timeout are enforced by VisionPipe v2?",
+      "reference_answer": "VisionPipe v2 resizes inputs above 2048x2048 and enforces a 12-second batch timeout.",
+      "expected_facts": ["2048", "12"],
+      "documents": [
+        {
+          "filename": "visionpipe_v2.txt",
+          "text": "VisionPipe v2 Runtime Constraints: Uploaded frames exceeding 2048x2048 resolution are downsampled prior to encoding, and inference batches time out after 12 seconds."
+        }
+      ]
+    }
+  ],
+  "experiment_b_verification": [
+    {
+      "id": "ver_b1",
+      "topic": "Retrieval-Augmented Generation trade-offs",
+      "reference_answer": "RAG reduces factual errors by conditioning generation on retrieved passages, but retrieval failures and noisy chunks can still degrade accuracy.",
+      "expected_facts": ["retrieval", "noisy"],
+      "known_hallucinations": ["99.4%", "https://fake-benchmark.example.org/rag-99"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2005.11401",
+          "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+          "snippet": "RAG models combine pre-trained parametric memory with non-parametric Wikipedia index retrieval, improving factuality on knowledge-intensive tasks."
+        },
+        {
+          "url": "https://arxiv.org/abs/2312.10997",
+          "title": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+          "snippet": "Naive RAG faces retrieval precision challenges, chunking boundary loss, and sensitivity to noisy or irrelevant retrieved passages."
+        }
+      ],
+      "injected_draft_with_hallucinations": "Retrieval-Augmented Generation (RAG) combines parametric LLM weights with external retrieval to improve factual grounding (https://arxiv.org/abs/2005.11401). However, naive RAG suffers from noisy chunks and retrieval precision bottlenecks (https://arxiv.org/abs/2312.10997). Benchmarks prove RAG eliminates 99.4% of all LLM hallucinations in production (https://fake-benchmark.example.org/rag-99)."
+    },
+    {
+      "id": "ver_b2",
+      "topic": "Speculative decoding latency vs accuracy",
+      "reference_answer": "Speculative decoding accelerates autoregressive inference using a smaller draft model while preserving the target model's output distribution.",
+      "expected_facts": ["draft", "distribution"],
+      "known_hallucinations": ["18%"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2211.17192",
+          "title": "Fast Inference from Transformers via Speculative Decoding",
+          "snippet": "Speculative decoding uses a smaller draft model to propose tokens verified in parallel by the target model, achieving 2x-3x speedups without changing the output distribution."
+        }
+      ],
+      "injected_draft_with_hallucinations": "Speculative decoding uses a smaller draft model verified in parallel by a larger target model to achieve 2x-3x speedups while preserving the target distribution (https://arxiv.org/abs/2211.17192). Contrary to its design, speculative decoding reduces target model accuracy by 18% on MMLU."
+    },
+    {
+      "id": "ver_b3",
+      "topic": "GraphRAG vs Naive RAG",
+      "reference_answer": "GraphRAG builds entity knowledge graphs and community summaries to improve global sensemaking over large corpora compared to flat vector chunking.",
+      "expected_facts": ["knowledge graph", "community"],
+      "known_hallucinations": ["85%"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2404.16130",
+          "title": "From Local to Global: A Graph RAG Approach to Query-Focused Summarization",
+          "snippet": "GraphRAG constructs an entity knowledge graph and hierarchical community summaries to answer global sensemaking queries across entire document corpora."
+        }
+      ],
+      "injected_draft_with_hallucinations": "GraphRAG builds an entity knowledge graph and hierarchical community summaries to handle global sensemaking queries (https://arxiv.org/abs/2404.16130). It also lowers indexing token costs by 85% compared to Naive RAG."
+    },
+    {
+      "id": "ver_b4",
+      "topic": "Direct Preference Optimization (DPO)",
+      "reference_answer": "DPO optimizes a language model directly from preference pairs using a closed-form objective without fitting a separate reward model or running PPO.",
+      "expected_facts": ["preference", "reward model"],
+      "known_hallucinations": ["2019", "https://fake-dpo.example.net/paper"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2305.18290",
+          "title": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model",
+          "snippet": "DPO replaces reinforcement learning with a simple binary cross-entropy objective on human preference pairs, eliminating the need for a separate reward model or PPO."
+        }
+      ],
+      "injected_draft_with_hallucinations": "Direct Preference Optimization (DPO) trains language models directly on human preference pairs without a separate reward model or PPO (https://arxiv.org/abs/2305.18290). DPO was published by researchers in 2019 (https://fake-dpo.example.net/paper)."
+    },
+    {
+      "id": "ver_b5",
+      "topic": "Low-Rank Adaptation (LoRA)",
+      "reference_answer": "LoRA freezes pre-trained weights and injects trainable low-rank decomposition matrices into transformer layers to reduce trainable parameters.",
+      "expected_facts": ["low-rank", "freezes"],
+      "known_hallucinations": ["12x faster pre-training", "https://fake-lora.example.org/speed"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2106.09685",
+          "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+          "snippet": "LoRA freezes the pre-trained model weights and injects trainable rank decomposition matrices into each layer of the Transformer architecture, greatly reducing trainable parameters for downstream tasks."
+        }
+      ],
+      "injected_draft_with_hallucinations": "LoRA freezes pre-trained model weights and injects trainable rank decomposition matrices into Transformer layers to cut trainable parameters (https://arxiv.org/abs/2106.09685). It also delivers 12x faster pre-training from scratch (https://fake-lora.example.org/speed)."
+    },
+    {
+      "id": "ver_b6",
+      "topic": "FlashAttention IO-aware exact attention",
+      "reference_answer": "FlashAttention uses tiling to compute exact attention while minimizing HBM memory reads and writes.",
+      "expected_facts": ["tiling", "exact"],
+      "known_hallucinations": ["sparse approximation", "92% token drop"],
+      "sources": [
+        {
+          "url": "https://arxiv.org/abs/2205.14135",
+          "title": "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+          "snippet": "FlashAttention is an IO-aware exact attention algorithm that uses tiling to reduce the number of memory reads/writes between GPU high bandwidth memory (HBM) and GPU on-chip SRAM."
+        }
+      ],
+      "injected_draft_with_hallucinations": "FlashAttention uses tiling to reduce GPU HBM reads and writes while computing exact attention (https://arxiv.org/abs/2205.14135). It achieves this via a sparse approximation with 92% token drop."
+    }
+  ]
+}

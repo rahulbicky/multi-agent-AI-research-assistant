@@ -7,7 +7,7 @@ from typing import AsyncGenerator
 
 from fastapi import APIRouter, Depends
 from sse_starlette.sse import EventSourceResponse
-from starlette.concurrency import run_in_threadpool
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
 from backend.deps import get_user_id
 from backend.schemas import ContextualFloatRequest, DoubtAnswerRequest
@@ -51,7 +51,7 @@ async def _stream_doubt(user_id: str, req: DoubtAnswerRequest) -> AsyncGenerator
 
     full = []
     try:
-        for chunk in produce():
+        async for chunk in iterate_in_threadpool(produce()):
             full.append(chunk)
             yield {"event": "token", "data": json.dumps({"content": chunk})}
     finally:
@@ -129,13 +129,17 @@ async def _stream_contextual(user_id: str, req: ContextualFloatRequest) -> Async
         api_key=settings.groq_api_key,
     )
 
-    full: list[str] = []
-    try:
+    def _produce_contextual():
         for chunk in llm.stream(lc_msgs):
             text = getattr(chunk, "content", "") or ""
             if text:
-                full.append(text)
-                yield {"event": "token", "data": json.dumps({"content": text})}
+                yield text
+
+    full: list[str] = []
+    try:
+        async for text in iterate_in_threadpool(_produce_contextual()):
+            full.append(text)
+            yield {"event": "token", "data": json.dumps({"content": text})}
     except Exception as exc:  # noqa: BLE001
         err = f"⚠️ Unable to answer right now: {exc}"
         full.append(err)

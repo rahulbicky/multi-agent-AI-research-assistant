@@ -13,28 +13,29 @@ Falls back to "general" on any error so the system never crashes.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_groq import ChatGroq
 
 from core.config import settings
 from core.context import recent_exchange_summary
+from core.llm import FallbackChatModel
 from core.state import AgentState
 
 logger = logging.getLogger(__name__)
 
-VALID_ROUTES = {"general", "research", "rag", "coding"}
+VALID_ROUTES = {"general", "research", "rag", "coding", "collaborative"}
+_GREETING_RE = re.compile(r"^\s*(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you)[!.\s]*$", re.IGNORECASE)
 
 # ---------------------------------------------------------------------------
 # Routing model — light, fast, temperature=0 for deterministic routing
 # ---------------------------------------------------------------------------
 
-_router_llm = ChatGroq(
-    model=settings.groq_model,
+_router_llm = FallbackChatModel(
     temperature=0,
-    max_retries=2,
-    api_key=settings.groq_api_key,
+    primary_model=settings.groq_router_model or settings.groq_model,
+    max_retries=1,
 )
 
 # ---------------------------------------------------------------------------
@@ -63,11 +64,16 @@ Classify the user's message into EXACTLY ONE of these four specialist agents:
                SQL/shell scripts, or code review (e.g., "Write a Python binary search program",
                "Debug this Python function", "Explain time complexity of quicksort").
 
+  collaborative - Complex cross-domain research tasks that explicitly require combining MULTIPLE
+               capabilities in one turn: e.g., analyzing uploaded documents AND comparing with latest
+               external web/arXiv research, OR conducting multi-source research AND writing an
+               implementation/benchmark script.
+
 ROUTING RULES:
-- Do NOT send simple factual or conceptual questions to 'research' — use 'general'.
-- Use 'research' specifically for deep investigations, latest news/trends, and multi-source synthesis.
-- If the user refers to an uploaded file, PDF, image, or document, choose 'rag'.
-- Respond with EXACTLY ONE WORD: general, research, rag, or coding. No punctuation or explanation.
+- Do NOT send simple factual or conceptual questions to 'research' or 'collaborative' — use 'general'.
+- Use 'research' for single-domain web/academic research; use 'rag' for pure uploaded-document questions.
+- Use 'collaborative' ONLY when the query genuinely spans multiple domains (e.g. uploaded docs + live research, or research + code implementation).
+- Respond with EXACTLY ONE WORD: general, research, rag, coding, or collaborative. No punctuation or explanation.
 """
 
 
@@ -112,6 +118,11 @@ def supervisor_node(state: AgentState) -> AgentState:
 
     if not last_human:
         logger.debug("Supervisor: no human message found, defaulting to general")
+        return {**state, "next_agent": "general"}
+
+    # Lightweight fast-path for trivial greetings/thanks (avoids router LLM latency)
+    if _GREETING_RE.match(last_human):
+        logger.info("Supervisor fast-path greeting → general")
         return {**state, "next_agent": "general"}
 
     # A short slice of recent turns helps route follow-up questions

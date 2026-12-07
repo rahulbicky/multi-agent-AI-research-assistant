@@ -28,14 +28,18 @@ async def save_item(req: SaveLibraryItemRequest, workspace_id: str = Depends(get
 
 
 @router.post("/items/{lib_id}/note")
-async def update_item_note(lib_id: str, req: UpdateNoteRequest):
-    await run_in_threadpool(research_store.update_library_note, lib_id, req.notes)
+async def update_item_note(lib_id: str, req: UpdateNoteRequest, workspace_id: str = Depends(get_workspace_id)):
+    ok = await run_in_threadpool(research_store.update_library_note, lib_id, req.notes, workspace_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Library item not found")
     return {"ok": True}
 
 
 @router.delete("/items/{lib_id}")
-async def remove_item(lib_id: str):
-    await run_in_threadpool(research_store.remove_from_library, lib_id)
+async def remove_item(lib_id: str, workspace_id: str = Depends(get_workspace_id)):
+    ok = await run_in_threadpool(research_store.remove_from_library, lib_id, workspace_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Library item not found")
     return {"ok": True}
 
 
@@ -53,8 +57,10 @@ async def reports(report_type: str | None = None, workspace_id: str = Depends(ge
 
 
 @router.delete("/reports/{report_id}")
-async def delete_report(report_id: str):
-    await run_in_threadpool(research_store.delete_research_report, report_id)
+async def delete_report(report_id: str, workspace_id: str = Depends(get_workspace_id)):
+    ok = await run_in_threadpool(research_store.delete_research_report, report_id, workspace_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Report not found")
     return {"ok": True}
 
 
@@ -67,8 +73,7 @@ async def export_report(
     from fastapi.responses import Response
     from core import export as export_mod
 
-    reports_list = await run_in_threadpool(research_store.list_research_reports, None, workspace_id)
-    target = next((r for r in reports_list if r.get("report_id") == report_id), None)
+    target = await run_in_threadpool(research_store.get_research_report, report_id, workspace_id)
     if not target:
         raise HTTPException(status_code=404, detail="Report not found")
 
@@ -113,8 +118,10 @@ async def save_note(req: SaveNoteRequest, workspace_id: str = Depends(get_worksp
 
 
 @router.delete("/notes/{note_id}")
-async def delete_note(note_id: str):
-    await run_in_threadpool(research_store.delete_research_note, note_id)
+async def delete_note(note_id: str, workspace_id: str = Depends(get_workspace_id)):
+    ok = await run_in_threadpool(research_store.delete_research_note, note_id, workspace_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Note not found")
     return {"ok": True}
 
 
@@ -126,7 +133,7 @@ async def documents(thread_id: str | None = None, user_id: str = Depends(get_use
 
         docs = await run_in_threadpool(get_retriever_meta, user_id, thread_id)
         return {"documents": docs}
-    docs = await run_in_threadpool(research_store.list_all_uploaded_documents)
+    docs = await run_in_threadpool(research_store.list_all_uploaded_documents, user_id)
     return {"documents": docs}
 
 
@@ -137,9 +144,31 @@ async def upload_document(
     user_id: str = Depends(get_user_id),
     workspace_id: str = Depends(get_workspace_id),
 ):
-    from tools.tools import ingest_document
+    from pathlib import Path
+    from tools.tools import (
+        IMAGE_EXTS,
+        MAX_FILE_SIZE_BYTES,
+        MAX_IMAGE_SIZE_BYTES,
+        ingest_document,
+    )
 
-    data = await file.read()
+    ext = Path(file.filename or "").suffix.lstrip(".").lower()
+    max_bytes = MAX_IMAGE_SIZE_BYTES if ext in IMAGE_EXTS else MAX_FILE_SIZE_BYTES
+    chunk_size = 1024 * 1024  # 1 MiB
+    buf = bytearray()
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            limit_mb = max_bytes // (1024 * 1024)
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds the maximum allowed size of {limit_mb} MB.",
+            )
+        buf.extend(chunk)
+
+    data = bytes(buf)
     try:
         meta = await run_in_threadpool(ingest_document, data, user_id, thread_id, file.filename)
     except ValueError as exc:

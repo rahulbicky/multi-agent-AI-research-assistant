@@ -20,7 +20,7 @@ import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from tools.web_search import web_search as _web_search
 import requests
@@ -28,10 +28,12 @@ from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
-from langchain_core.tools import tool
+from langchain_core.tools import InjectedToolArg, tool
 from langchain_huggingface import HuggingFaceEmbeddings
+from langgraph.prebuilt import InjectedState
 
 from core.config import settings
+from core.verification import sanitize_untrusted_text
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +154,13 @@ def load_vector_store(user_id: str, thread_id: str) -> Optional[FAISS]:
     pkl_file = target_dir / "index.pkl"
 
     if not (index_file.exists() and pkl_file.exists()):
+        return None
+    if index_file.is_symlink() or pkl_file.is_symlink():
+        logger.warning("Refusing to load symlinked FAISS index files at %s", target_dir)
+        return None
+    base_resolved = Path(settings.vector_store_dir).resolve()
+    if not (index_file.resolve().is_relative_to(base_resolved) and pkl_file.resolve().is_relative_to(base_resolved)):
+        logger.warning("Refusing to load FAISS index outside base directory: %s", target_dir)
         return None
 
     try:
@@ -1058,47 +1067,107 @@ def get_stock_price(symbol: str) -> dict:
 # Tool: RAG retrieval (requires a pre-indexed document)
 # ---------------------------------------------------------------------------
 
-@tool
-def rag_tool(query: str, user_id: str = "", thread_id: str = "") -> dict:
+def retrieve_relevant_passages(
+    user_id: str,
+    thread_id: str,
+    query: str,
+    k: int = 6,
+    max_distance: Optional[float] = 1.65,
+) -> dict[str, Any]:
     """
-    Retrieve relevant passages from uploaded documents (PDF, DOCX, TXT, Markdown)
-    for this conversation. Always pass user_id and thread_id when calling this tool.
-    Each passage includes its source filename, human page number (when available),
-    and document type so answers can cite the exact source.
+    Retrieve, deduplicate, and relevance-score FAISS passages for (user_id, thread_id).
+    Preserves original document metadata and treats content as untrusted data.
     """
+    if not user_id or not thread_id:
+        return {
+            "error": "Missing user_id or thread_id for document retrieval.",
+            "query": query,
+            "passages": [],
+            "source_files": [],
+        }
+
     retriever = get_retriever(user_id, thread_id)
     if retriever is None:
         return {
             "error": "No document indexed for this conversation. Upload a file first (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, images, code, or ZIP).",
             "query": query,
+            "passages": [],
+            "source_files": [],
         }
 
+    vector_store = getattr(retriever, "vectorstore", None)
+    raw_pairs: list[tuple[Document, Optional[float]]] = []
+    if vector_store is not None and hasattr(vector_store, "similarity_search_with_score"):
+        for doc, score in vector_store.similarity_search_with_score(query, k=max(k * 2, 10)):
+            raw_pairs.append((doc, float(score)))
+    else:
+        for doc in retriever.invoke(query):
+            raw_pairs.append((doc, None))
+
+    seen_fingerprints: set[str] = set()
+    passages: list[dict[str, Any]] = []
+    filtered_low_relevance = 0
+
+    for doc, score in raw_pairs:
+        if max_distance is not None and score is not None and score > max_distance:
+            filtered_low_relevance += 1
+            continue
+        content_clean = sanitize_untrusted_text(doc.page_content)
+        if not content_clean:
+            continue
+        fingerprint = " ".join(content_clean.split()).lower()[:240]
+        page = doc.metadata.get("page")
+        source = doc.metadata.get("source") or doc.metadata.get("filename") or "document"
+        dedup_key = f"{source}|{page}|{fingerprint}"
+        if dedup_key in seen_fingerprints:
+            continue
+        seen_fingerprints.add(dedup_key)
+
+        relevance_score = round(1.0 / (1.0 + max(0.0, score)), 4) if score is not None else None
+        passages.append(
+            {
+                "content": content_clean,
+                "source": source,
+                # PyPDFLoader pages are 0-indexed internally — show human page numbers (1-indexed).
+                "page": (page + 1) if isinstance(page, int) else None,
+                "doc_type": doc.metadata.get("doc_type") or "unknown",
+                "relevance_score": relevance_score,
+                "untrusted_data": True,
+            }
+        )
+        if len(passages) >= k:
+            break
+
+    return {
+        "query": query,
+        "passages": passages,
+        "filtered_low_relevance": filtered_low_relevance,
+        "source_files": [
+            m.get("filename") for m in get_retriever_meta(user_id, thread_id)
+        ],
+    }
+
+
+@tool
+def rag_tool(
+    query: str,
+    state: Annotated[Optional[dict], InjectedState] = None,
+    user_id: Annotated[str, InjectedToolArg] = "",
+    thread_id: Annotated[str, InjectedToolArg] = "",
+) -> dict:
+    """
+    Retrieve relevant passages from uploaded documents (PDF, DOCX, TXT, Markdown)
+    for this conversation. Server-side state binds user_id and thread_id automatically.
+    Each passage includes its source filename, human page number (when available),
+    and relevance score so answers can cite the exact source.
+    """
+    bound_user = (state or {}).get("user_id") or user_id
+    bound_thread = (state or {}).get("thread_id") or thread_id
     try:
-        results = retriever.invoke(query)
-        passages = []
-        for doc in results:
-            page = doc.metadata.get("page")
-            source = doc.metadata.get("source") or doc.metadata.get("filename") or "document"
-            doc_type = doc.metadata.get("doc_type") or "unknown"
-            passages.append(
-                {
-                    "content": doc.page_content,
-                    "source": source,
-                    # PyPDFLoader pages are 0-indexed internally — show human page numbers (1-indexed).
-                    "page": (page + 1) if isinstance(page, int) else None,
-                    "doc_type": doc_type,
-                }
-            )
-        return {
-            "query": query,
-            "passages": passages,
-            "source_files": [
-                m.get("filename") for m in get_retriever_meta(user_id, thread_id)
-            ],
-        }
+        return retrieve_relevant_passages(bound_user, bound_thread, query)
     except Exception as exc:
         logger.error("RAG retrieval error: %s", exc)
-        return {"error": str(exc), "query": query}
+        return {"error": str(exc), "query": query, "passages": []}
 
 
 # ---------------------------------------------------------------------------

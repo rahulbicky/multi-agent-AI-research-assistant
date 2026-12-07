@@ -121,7 +121,10 @@ class Settings:
         default_factory=lambda: os.getenv("APP_DOMAIN", "localhost")
     )
     cors_origins: str = field(
-        default_factory=lambda: os.getenv("CORS_ORIGINS", "*")
+        default_factory=lambda: os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
+        )
     )
     log_level: str = field(
         default_factory=lambda: os.getenv("LOG_LEVEL", "INFO").upper()
@@ -139,6 +142,15 @@ class Settings:
     )
     groq_router_model: Optional[str] = field(
         default_factory=lambda: os.getenv("GROQ_ROUTER_MODEL") or None
+    )
+    groq_fallback_models: str = field(
+        default_factory=lambda: os.getenv(
+            "GROQ_FALLBACK_MODELS",
+            "openai/gpt-oss-120b,qwen/qwen3.8-27b",
+        )
+    )
+    max_agent_steps: int = field(
+        default_factory=lambda: int(os.getenv("MAX_AGENT_STEPS", "12"))
     )
 
     # ── Web search ───────────────────────────────────────────────────────────
@@ -158,7 +170,16 @@ class Settings:
         default_factory=lambda: os.getenv("TAVILY_API_KEY") or None
     )
     local_single_user: bool = field(
-        default_factory=lambda: os.getenv("LOCAL_SINGLE_USER", "false").lower() == "true"
+        default_factory=lambda: os.getenv("LOCAL_SINGLE_USER", "true").lower() == "true"
+    )
+    auth_required: bool = field(
+        default_factory=lambda: os.getenv("AUTH_REQUIRED", "false").lower() == "true"
+    )
+    auth_secret: str = field(
+        default_factory=lambda: os.getenv("AUTH_SECRET", "")
+    )
+    rate_limit_rpm: int = field(
+        default_factory=lambda: int(os.getenv("RATE_LIMIT_RPM", "60"))
     )
 
     def validate(self) -> None:

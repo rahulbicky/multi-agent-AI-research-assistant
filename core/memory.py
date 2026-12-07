@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 _connection: sqlite3.Connection | None = None
 _checkpointer: SqliteSaver | None = None
+_DB_LOCK = threading.RLock()
 
 # Maximum allowed length for a conversation title (characters)
 MAX_TITLE_LENGTH = 120
@@ -43,11 +45,12 @@ MAX_TITLE_LENGTH = 120
 
 def _get_connection() -> sqlite3.Connection:
     """Return (and lazily initialise) the shared SQLite connection."""
-    global _connection
-    if _connection is None:
-        get_checkpointer()  # initialises _connection as a side-effect
-    assert _connection is not None
-    return _connection
+    with _DB_LOCK:
+        global _connection
+        if _connection is None:
+            get_checkpointer()  # initialises _connection as a side-effect
+        assert _connection is not None
+        return _connection
 
 
 def _ensure_title_table(conn: sqlite3.Connection) -> None:
@@ -98,24 +101,30 @@ def get_checkpointer() -> SqliteSaver:
     """
     Return the singleton SqliteSaver.
 
-    The connection is created once and reused across all calls (Streamlit
-    re-runs the script on every interaction, so module-level singletons are
-    the right pattern here).
+    Uses a re-entrant lock, a 15-second busy timeout, and WAL journal mode
+    so concurrent FastAPI threadpool requests share SQLite safely.
     """
     global _connection, _checkpointer
 
-    if _checkpointer is None:
-        logger.info("Initialising SQLite checkpointer at %s", settings.db_path)
-        _connection = sqlite3.connect(
-            database=settings.db_path,
-            check_same_thread=False,  # Streamlit uses multiple threads
-        )
-        _checkpointer = SqliteSaver(conn=_connection)
-        # Ensure our auxiliary tables exist on first connection
-        _ensure_title_table(_connection)
-        _ensure_settings_table(_connection)
+    with _DB_LOCK:
+        if _checkpointer is None:
+            logger.info("Initialising SQLite checkpointer at %s", settings.db_path)
+            _connection = sqlite3.connect(
+                database=settings.db_path,
+                check_same_thread=False,
+                timeout=15.0,
+            )
+            try:
+                _connection.execute("PRAGMA journal_mode=WAL")
+                _connection.execute("PRAGMA synchronous=NORMAL")
+            except sqlite3.Error as exc:
+                logger.warning("Could not configure SQLite WAL pragmas: %s", exc)
+            _checkpointer = SqliteSaver(conn=_connection)
+            # Ensure our auxiliary tables exist on first connection
+            _ensure_title_table(_connection)
+            _ensure_settings_table(_connection)
 
-    return _checkpointer
+        return _checkpointer
 
 
 def make_config(user_id: str, thread_id: str) -> dict:
@@ -130,6 +139,7 @@ def make_config(user_id: str, thread_id: str) -> dict:
     return {
         "configurable": {"thread_id": composite_thread_id},
         "metadata": {"user_id": user_id, "thread_id": thread_id},
+        "recursion_limit": settings.max_agent_steps,
         "run_name": "chat_turn",
     }
 
@@ -144,34 +154,35 @@ def list_user_threads(user_id: str) -> list[str]:
     """
     prefix = f"{user_id}:"
     threads: list[str] = []
-    conn = _get_connection()
+    with _DB_LOCK:
+        conn = _get_connection()
 
-    try:
-        rows = conn.execute(
-            "SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id LIKE ?",
-            (f"{prefix}%",),
-        ).fetchall()
-        for (composite,) in rows:
-            if isinstance(composite, str) and composite.startswith(prefix):
-                raw_tid = composite[len(prefix):]
-                if raw_tid and raw_tid not in threads:
-                    threads.append(raw_tid)
-    except Exception as exc:
-        logger.warning("Could not list threads from checkpoints for user %s: %s", user_id, exc)
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id LIKE ?",
+                (f"{prefix}%",),
+            ).fetchall()
+            for (composite,) in rows:
+                if isinstance(composite, str) and composite.startswith(prefix):
+                    raw_tid = composite[len(prefix):]
+                    if raw_tid and raw_tid not in threads:
+                        threads.append(raw_tid)
+        except Exception as exc:
+            logger.warning("Could not list threads from checkpoints for user %s: %s", user_id, exc)
 
-    try:
-        _ensure_title_table(conn)
-        title_rows = conn.execute(
-            "SELECT composite_thread_id FROM thread_titles WHERE composite_thread_id LIKE ? ORDER BY updated_at DESC",
-            (f"{prefix}%",),
-        ).fetchall()
-        for (composite,) in title_rows:
-            if isinstance(composite, str) and composite.startswith(prefix):
-                raw_tid = composite[len(prefix):]
-                if raw_tid and raw_tid not in threads:
-                    threads.append(raw_tid)
-    except Exception as exc:
-        logger.warning("Could not list threads from thread_titles for user %s: %s", user_id, exc)
+        try:
+            _ensure_title_table(conn)
+            title_rows = conn.execute(
+                "SELECT composite_thread_id FROM thread_titles WHERE composite_thread_id LIKE ? ORDER BY updated_at DESC",
+                (f"{prefix}%",),
+            ).fetchall()
+            for (composite,) in title_rows:
+                if isinstance(composite, str) and composite.startswith(prefix):
+                    raw_tid = composite[len(prefix):]
+                    if raw_tid and raw_tid not in threads:
+                        threads.append(raw_tid)
+        except Exception as exc:
+            logger.warning("Could not list threads from thread_titles for user %s: %s", user_id, exc)
 
     return threads
 
@@ -199,32 +210,34 @@ def save_thread_title(user_id: str, thread_id: str, title: str) -> None:
         )
 
     composite = f"{user_id}:{thread_id}"
-    conn = _get_connection()
-    _ensure_title_table(conn)
-    conn.execute(
-        """
-        INSERT INTO thread_titles (composite_thread_id, title, updated_at)
-        VALUES (?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(composite_thread_id) DO UPDATE SET
-            title = excluded.title,
-            updated_at = CURRENT_TIMESTAMP
-        """,
-        (composite, title),
-    )
-    conn.commit()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_title_table(conn)
+        conn.execute(
+            """
+            INSERT INTO thread_titles (composite_thread_id, title, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(composite_thread_id) DO UPDATE SET
+                title = excluded.title,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (composite, title),
+        )
+        conn.commit()
     logger.info("Saved title for %s: %r", composite, title)
 
 
 def touch_thread(user_id: str, thread_id: str) -> None:
     """Update the updated_at timestamp for a conversation thread."""
     composite = f"{user_id}:{thread_id}"
-    conn = _get_connection()
-    _ensure_title_table(conn)
-    conn.execute(
-        "UPDATE thread_titles SET updated_at = CURRENT_TIMESTAMP WHERE composite_thread_id = ?",
-        (composite,),
-    )
-    conn.commit()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_title_table(conn)
+        conn.execute(
+            "UPDATE thread_titles SET updated_at = CURRENT_TIMESTAMP WHERE composite_thread_id = ?",
+            (composite,),
+        )
+        conn.commit()
 
 
 def get_thread_title(user_id: str, thread_id: str) -> str | None:
@@ -233,12 +246,13 @@ def get_thread_title(user_id: str, thread_id: str) -> str | None:
     no title has been saved yet.
     """
     composite = f"{user_id}:{thread_id}"
-    conn = _get_connection()
-    _ensure_title_table(conn)
-    row = conn.execute(
-        "SELECT title FROM thread_titles WHERE composite_thread_id = ?",
-        (composite,),
-    ).fetchone()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_title_table(conn)
+        row = conn.execute(
+            "SELECT title FROM thread_titles WHERE composite_thread_id = ?",
+            (composite,),
+        ).fetchone()
     return row[0] if row else None
 
 
@@ -248,17 +262,18 @@ def load_all_thread_titles(user_id: str) -> dict[str, str]:
     persisted title for this user, ordered by most recently updated.
     """
     prefix = f"{user_id}:"
-    conn = _get_connection()
-    _ensure_title_table(conn)
-    rows = conn.execute(
-        """
-        SELECT composite_thread_id, title
-        FROM thread_titles
-        WHERE composite_thread_id LIKE ?
-        ORDER BY updated_at DESC
-        """,
-        (f"{prefix}%",),
-    ).fetchall()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_title_table(conn)
+        rows = conn.execute(
+            """
+            SELECT composite_thread_id, title
+            FROM thread_titles
+            WHERE composite_thread_id LIKE ?
+            ORDER BY updated_at DESC
+            """,
+            (f"{prefix}%",),
+        ).fetchall()
     result: dict[str, str] = {}
     for composite, title in rows:
         if composite.startswith(prefix):
@@ -273,17 +288,18 @@ def load_all_threads_detailed(user_id: str) -> list[dict]:
     Each item is: {"thread_id": tid, "title": title, "updated_at": str}
     """
     prefix = f"{user_id}:"
-    conn = _get_connection()
-    _ensure_title_table(conn)
-    rows = conn.execute(
-        """
-        SELECT composite_thread_id, title, COALESCE(updated_at, CURRENT_TIMESTAMP)
-        FROM thread_titles
-        WHERE composite_thread_id LIKE ?
-        ORDER BY updated_at DESC
-        """,
-        (f"{prefix}%",),
-    ).fetchall()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_title_table(conn)
+        rows = conn.execute(
+            """
+            SELECT composite_thread_id, title, COALESCE(updated_at, CURRENT_TIMESTAMP)
+            FROM thread_titles
+            WHERE composite_thread_id LIKE ?
+            ORDER BY updated_at DESC
+            """,
+            (f"{prefix}%",),
+        ).fetchall()
     result = []
     for composite, title, updated_at in rows:
         if composite.startswith(prefix):
@@ -317,65 +333,66 @@ def delete_thread(user_id: str, thread_id: str) -> bool:
     Returns True on success, False if the thread did not exist.
     """
     composite = f"{user_id}:{thread_id}"
-    conn = _get_connection()
-    _ensure_title_table(conn)
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_title_table(conn)
 
-    try:
-        with conn:                      # transaction — auto-commit or rollback
-            # Remove all checkpoints for this thread
-            cur = conn.execute(
-                "DELETE FROM checkpoints WHERE thread_id = ?", (composite,)
-            )
-            deleted_checkpoints = cur.rowcount
-
-            # Remove all write records for this thread
-            conn.execute(
-                "DELETE FROM writes WHERE thread_id = ?", (composite,)
-            )
-
-            # Remove the title record
-            conn.execute(
-                "DELETE FROM thread_titles WHERE composite_thread_id = ?",
-                (composite,),
-            )
-
-            # Remove any message feedback
-            conn.execute(
-                "DELETE FROM message_feedback WHERE composite_thread_id = ?",
-                (composite,),
-            )
-
-            # Remove any contextual doubt conversations and messages
-            _ensure_doubt_tables(conn)
-            conn.execute(
-                """
-                DELETE FROM doubt_messages WHERE doubt_id IN (
-                    SELECT doubt_id FROM doubt_conversations WHERE user_id = ? AND parent_thread_id = ?
+        try:
+            with conn:                      # transaction — auto-commit or rollback
+                # Remove all checkpoints for this thread
+                cur = conn.execute(
+                    "DELETE FROM checkpoints WHERE thread_id = ?", (composite,)
                 )
-                """,
-                (user_id, thread_id),
-            )
-            conn.execute(
-                "DELETE FROM doubt_conversations WHERE user_id = ? AND parent_thread_id = ?",
-                (user_id, thread_id),
-            )
+                deleted_checkpoints = cur.rowcount
 
-        if deleted_checkpoints == 0:
-            logger.warning(
-                "delete_thread: no checkpoints found for %s — may already be deleted",
-                composite,
+                # Remove all write records for this thread
+                conn.execute(
+                    "DELETE FROM writes WHERE thread_id = ?", (composite,)
+                )
+
+                # Remove the title record
+                conn.execute(
+                    "DELETE FROM thread_titles WHERE composite_thread_id = ?",
+                    (composite,),
+                )
+
+                # Remove any message feedback
+                conn.execute(
+                    "DELETE FROM message_feedback WHERE composite_thread_id = ?",
+                    (composite,),
+                )
+
+                # Remove any contextual doubt conversations and messages
+                _ensure_doubt_tables(conn)
+                conn.execute(
+                    """
+                    DELETE FROM doubt_messages WHERE doubt_id IN (
+                        SELECT doubt_id FROM doubt_conversations WHERE user_id = ? AND parent_thread_id = ?
+                    )
+                    """,
+                    (user_id, thread_id),
+                )
+                conn.execute(
+                    "DELETE FROM doubt_conversations WHERE user_id = ? AND parent_thread_id = ?",
+                    (user_id, thread_id),
+                )
+
+            if deleted_checkpoints == 0:
+                logger.warning(
+                    "delete_thread: no checkpoints found for %s — may already be deleted",
+                    composite,
+                )
+                return False
+
+            logger.info(
+                "Deleted thread %s: removed %d checkpoint row(s)",
+                composite, deleted_checkpoints,
             )
-            return False
+            return True
 
-        logger.info(
-            "Deleted thread %s: removed %d checkpoint row(s)",
-            composite, deleted_checkpoints,
-        )
-        return True
-
-    except sqlite3.Error as exc:
-        logger.error("delete_thread failed for %s: %s", composite, exc)
-        raise RuntimeError(f"Failed to delete conversation: {exc}") from exc
+        except sqlite3.Error as exc:
+            logger.error("delete_thread failed for %s: %s", composite, exc)
+            raise RuntimeError(f"Failed to delete conversation: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -392,38 +409,39 @@ def search_user_threads(user_id: str, query: str) -> list[str]:
         return list_user_threads(user_id)
 
     prefix = f"{user_id}:"
-    conn = _get_connection()
-    _ensure_title_table(conn)
     matching_threads: list[str] = []
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_title_table(conn)
 
-    # 1. Search in thread_titles table
-    try:
-        cur = conn.execute(
-            "SELECT composite_thread_id FROM thread_titles WHERE composite_thread_id LIKE ? AND LOWER(title) LIKE ?",
-            (f"{prefix}%", f"%{cleaned_query}%"),
-        )
-        for (comp,) in cur.fetchall():
-            if comp.startswith(prefix):
-                tid = comp[len(prefix):]
-                if tid not in matching_threads:
-                    matching_threads.append(tid)
-    except sqlite3.Error as exc:
-        logger.warning("Error searching thread titles: %s", exc)
+        # 1. Search in thread_titles table
+        try:
+            cur = conn.execute(
+                "SELECT composite_thread_id FROM thread_titles WHERE composite_thread_id LIKE ? AND LOWER(title) LIKE ?",
+                (f"{prefix}%", f"%{cleaned_query}%"),
+            )
+            for (comp,) in cur.fetchall():
+                if comp.startswith(prefix):
+                    tid = comp[len(prefix):]
+                    if tid not in matching_threads:
+                        matching_threads.append(tid)
+        except sqlite3.Error as exc:
+            logger.warning("Error searching thread titles: %s", exc)
 
-    # 2. Search in writes table (channel='messages')
-    try:
-        q_bytes = f"%{cleaned_query}%".encode("utf-8")
-        cur = conn.execute(
-            "SELECT DISTINCT thread_id FROM writes WHERE thread_id LIKE ? AND channel='messages' AND value LIKE ?",
-            (f"{prefix}%", q_bytes),
-        )
-        for (comp,) in cur.fetchall():
-            if comp.startswith(prefix):
-                tid = comp[len(prefix):]
-                if tid not in matching_threads:
-                    matching_threads.append(tid)
-    except sqlite3.Error as exc:
-        logger.warning("Error searching message writes: %s", exc)
+        # 2. Search in writes table (channel='messages')
+        try:
+            q_bytes = f"%{cleaned_query}%".encode("utf-8")
+            cur = conn.execute(
+                "SELECT DISTINCT thread_id FROM writes WHERE thread_id LIKE ? AND channel='messages' AND value LIKE ?",
+                (f"{prefix}%", q_bytes),
+            )
+            for (comp,) in cur.fetchall():
+                if comp.startswith(prefix):
+                    tid = comp[len(prefix):]
+                    if tid not in matching_threads:
+                        matching_threads.append(tid)
+        except sqlite3.Error as exc:
+            logger.warning("Error searching message writes: %s", exc)
 
     return matching_threads
 
@@ -434,33 +452,35 @@ def search_user_threads(user_id: str, query: str) -> list[str]:
 
 def get_user_setting(user_id: str, key: str, default: str = "") -> str:
     """Retrieve a persisted user preference from SQLite."""
-    conn = _get_connection()
-    _ensure_settings_table(conn)
     composite = f"{user_id}:{key}"
-    row = conn.execute(
-        "SELECT setting_value FROM user_settings WHERE setting_key = ?",
-        (composite,),
-    ).fetchone()
-    if row:
-        return row[0]
-    # Check global fallback setting
-    row_global = conn.execute(
-        "SELECT setting_value FROM user_settings WHERE setting_key = ?",
-        (key,),
-    ).fetchone()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_settings_table(conn)
+        row = conn.execute(
+            "SELECT setting_value FROM user_settings WHERE setting_key = ?",
+            (composite,),
+        ).fetchone()
+        if row:
+            return row[0]
+        # Check global fallback setting
+        row_global = conn.execute(
+            "SELECT setting_value FROM user_settings WHERE setting_key = ?",
+            (key,),
+        ).fetchone()
     return row_global[0] if row_global else default
 
 
 def set_user_setting(user_id: str, key: str, value: str) -> None:
     """Save a user preference persistently in SQLite."""
-    conn = _get_connection()
-    _ensure_settings_table(conn)
     composite = f"{user_id}:{key}"
-    conn.execute(
-        "INSERT OR REPLACE INTO user_settings (setting_key, setting_value) VALUES (?, ?)",
-        (composite, str(value)),
-    )
-    conn.commit()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_settings_table(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO user_settings (setting_key, setting_value) VALUES (?, ?)",
+            (composite, str(value)),
+        )
+        conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -485,28 +505,30 @@ def _ensure_feedback_table(conn: sqlite3.Connection) -> None:
 
 def save_message_feedback(user_id: str, thread_id: str, message_index: int, feedback: str) -> None:
     """Save user thumbs up / down feedback for an assistant response."""
-    conn = _get_connection()
-    _ensure_feedback_table(conn)
     composite = f"{user_id}:{thread_id}"
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO message_feedback (composite_thread_id, message_index, feedback)
-        VALUES (?, ?, ?)
-        """,
-        (composite, message_index, feedback),
-    )
-    conn.commit()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_feedback_table(conn)
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO message_feedback (composite_thread_id, message_index, feedback)
+            VALUES (?, ?, ?)
+            """,
+            (composite, message_index, feedback),
+        )
+        conn.commit()
 
 
 def get_message_feedback(user_id: str, thread_id: str, message_index: int) -> str | None:
     """Retrieve saved feedback ('like' | 'dislike') for a message, or None."""
-    conn = _get_connection()
-    _ensure_feedback_table(conn)
     composite = f"{user_id}:{thread_id}"
-    row = conn.execute(
-        "SELECT feedback FROM message_feedback WHERE composite_thread_id = ? AND message_index = ?",
-        (composite, message_index),
-    ).fetchone()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_feedback_table(conn)
+        row = conn.execute(
+            "SELECT feedback FROM message_feedback WHERE composite_thread_id = ? AND message_index = ?",
+            (composite, message_index),
+        ).fetchone()
     return row[0] if row else None
 
 
@@ -657,18 +679,19 @@ def save_doubt_meta(
     Save metadata for a contextual doubt conversation attached to an assistant message.
     Returns the composite doubt_id.
     """
-    conn = _get_connection()
-    _ensure_doubt_tables(conn)
     doubt_id = make_doubt_id(user_id, thread_id, message_index)
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO doubt_conversations (
-            doubt_id, user_id, parent_thread_id, message_index, original_prompt, original_response
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (doubt_id, user_id, thread_id, message_index, original_prompt, original_response),
-    )
-    conn.commit()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_doubt_tables(conn)
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO doubt_conversations (
+                doubt_id, user_id, parent_thread_id, message_index, original_prompt, original_response
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (doubt_id, user_id, thread_id, message_index, original_prompt, original_response),
+        )
+        conn.commit()
     return doubt_id
 
 
@@ -677,17 +700,18 @@ def get_doubt_meta(user_id: str, thread_id: str, message_index: int) -> dict | N
     Retrieve stored metadata for a doubt conversation.
     Returns a dict with {doubt_id, original_prompt, original_response, created_at} or None.
     """
-    conn = _get_connection()
-    _ensure_doubt_tables(conn)
     doubt_id = make_doubt_id(user_id, thread_id, message_index)
-    row = conn.execute(
-        """
-        SELECT doubt_id, original_prompt, original_response, created_at
-        FROM doubt_conversations
-        WHERE doubt_id = ?
-        """,
-        (doubt_id,),
-    ).fetchone()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_doubt_tables(conn)
+        row = conn.execute(
+            """
+            SELECT doubt_id, original_prompt, original_response, created_at
+            FROM doubt_conversations
+            WHERE doubt_id = ?
+            """,
+            (doubt_id,),
+        ).fetchone()
     if not row:
         return None
     return {
@@ -706,17 +730,18 @@ def add_doubt_message(
     content: str,
 ) -> None:
     """Append a user or assistant message to the doubt conversation."""
-    conn = _get_connection()
-    _ensure_doubt_tables(conn)
     doubt_id = make_doubt_id(user_id, thread_id, message_index)
-    conn.execute(
-        """
-        INSERT INTO doubt_messages (doubt_id, role, content)
-        VALUES (?, ?, ?)
-        """,
-        (doubt_id, role, content),
-    )
-    conn.commit()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_doubt_tables(conn)
+        conn.execute(
+            """
+            INSERT INTO doubt_messages (doubt_id, role, content)
+            VALUES (?, ?, ?)
+            """,
+            (doubt_id, role, content),
+        )
+        conn.commit()
 
 
 def get_doubt_messages(user_id: str, thread_id: str, message_index: int) -> list[dict]:
@@ -725,25 +750,27 @@ def get_doubt_messages(user_id: str, thread_id: str, message_index: int) -> list
     ordered chronologically.
     Returns list of dicts: [{"role": str, "content": str, "created_at": str}]
     """
-    conn = _get_connection()
-    _ensure_doubt_tables(conn)
     doubt_id = make_doubt_id(user_id, thread_id, message_index)
-    rows = conn.execute(
-        """
-        SELECT role, content, created_at
-        FROM doubt_messages
-        WHERE doubt_id = ?
-        ORDER BY id ASC
-        """,
-        (doubt_id,),
-    ).fetchall()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_doubt_tables(conn)
+        rows = conn.execute(
+            """
+            SELECT role, content, created_at
+            FROM doubt_messages
+            WHERE doubt_id = ?
+            ORDER BY id ASC
+            """,
+            (doubt_id,),
+        ).fetchall()
     return [{"role": r[0], "content": r[1], "created_at": r[2]} for r in rows]
 
 
 def clear_doubt_messages(user_id: str, thread_id: str, message_index: int) -> None:
     """Clear all messages for a specific doubt conversation."""
-    conn = _get_connection()
-    _ensure_doubt_tables(conn)
     doubt_id = make_doubt_id(user_id, thread_id, message_index)
-    conn.execute("DELETE FROM doubt_messages WHERE doubt_id = ?", (doubt_id,))
-    conn.commit()
+    with _DB_LOCK:
+        conn = _get_connection()
+        _ensure_doubt_tables(conn)
+        conn.execute("DELETE FROM doubt_messages WHERE doubt_id = ?", (doubt_id,))
+        conn.commit()

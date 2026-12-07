@@ -1,45 +1,23 @@
-# Multi-Agent AI Research Assistant — local/HTTP stack.
-# Serves the FastAPI API + built React SPA on http://localhost:8000.
-# For HTTPS with a real domain, layer on deploy/docker-compose.https.yml (Caddy + auto TLS).
-#   docker compose up -d --build
-
 services:
-  api:
-    build: .
-    image: multi-agent-ai-research:latest
-    container_name: ai_research_api
+  ai-research-assistant:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: multi-agent-ai-research-assistant
     ports:
       - "8000:8000"
-    volumes:
-      # Persist SQLite DB, FAISS indexes, feed cache and the HF model cache
-      - app_data:/app/data
-      - hf_cache:/root/.cache/huggingface
+    env_file:
+      - .env
     environment:
-      # Required
-      - GROQ_API_KEY=${GROQ_API_KEY}
-      # Storage
       - DB_PATH=/app/data/chatbot.db
       - VECTOR_STORE_DIR=/app/data/vector_stores
       - FEED_CACHE_DIR=/app/data/feeds_cache
-      # Deployment / HTTPS
-      - APP_DOMAIN=${APP_DOMAIN:-localhost}
-      - CORS_ORIGINS=${CORS_ORIGINS:-*}
-      # Optional
-      - ALPHAVANTAGE_API_KEY=${ALPHAVANTAGE_API_KEY:-}
-      - MCP_SERVER_URL=${MCP_SERVER_URL:-http://127.0.0.1:8000/mcp}
-      - MCP_ENABLED=${MCP_ENABLED:-true}
-      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
-      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-Multi-Agent-AI-Chatbot}
-      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-false}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - ./data:/app/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
       retries: 3
-      start_period: 90s
-
-volumes:
-  app_data:
-  hf_cache:
+      start_period: 15s

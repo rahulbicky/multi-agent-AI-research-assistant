@@ -11,9 +11,12 @@ during development the Vite dev server proxies ``/api`` to this app.
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+import hmac
 import logging
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -28,6 +31,7 @@ from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from backend.routers import (  # noqa: E402
+    auth,
     chat,
     conversations,
     discovery,
@@ -58,17 +62,52 @@ app = FastAPI(
 )
 
 _raw_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
-_allow_origins = _raw_origins or ["*"]
+_allow_origins = _raw_origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allow_origins,
     allow_credentials=_allow_origins != ["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Internal-Token"],
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+_RATE_LOCK = threading.Lock()
+_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_RATE_LIMITED_PREFIXES = (
+    "/api/chat/",
+    "/api/doubt/",
+    "/api/workspace/run",
+    "/api/library/documents/upload",
+    "/api/auth/",
+)
+
+
+@app.middleware("http")
+async def _rate_limit_middleware(request: Request, call_next):
+    """Sliding-window per-client rate limiter for expensive LLM/upload/auth routes."""
+    rpm = getattr(settings, "rate_limit_rpm", 60)
+    path = request.url.path
+    if rpm > 0 and any(path.startswith(p) for p in _RATE_LIMITED_PREFIXES):
+        client_ip = (request.client.host if request.client else None) or "unknown"
+        bucket_key = f"{client_ip}:{path.split('/')[2] if len(path.split('/')) > 2 else 'api'}"
+        now = time.monotonic()
+        cutoff = now - 60.0
+        with _RATE_LOCK:
+            q = _RATE_BUCKETS[bucket_key]
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= rpm:
+                retry_after = max(1, int(60 - (now - q[0])))
+                return JSONResponse(
+                    {"detail": "Rate limit exceeded. Please wait before retrying."},
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                )
+            q.append(now)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -85,16 +124,17 @@ async def _timing_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def _auth_middleware(request: Request, call_next):
-    """Optional shared-token gate. Only enforced when INTERNAL_TOKEN is set,
-    so the existing React SPA (no token) keeps working by default."""
+    """Optional shared-token gate. Only enforced when INTERNAL_TOKEN is set."""
     token = settings.internal_token
     path = request.url.path
     if token and path.startswith("/api") and path not in ("/api/health", "/api/ready"):
-        if request.headers.get("X-Internal-Token") != token:
+        provided = request.headers.get("X-Internal-Token") or ""
+        if not hmac.compare_digest(provided, token):
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
     return await call_next(request)
 
 for router in (
+    auth.router,
     system.router,
     chat.router,
     conversations.router,
@@ -140,7 +180,8 @@ if WEB_DIST.exists():
     def spa_fallback(full_path: str):
         if full_path.startswith("api/"):
             return JSONResponse({"detail": "Not Found"}, status_code=404)
-        candidate = WEB_DIST / full_path
-        if full_path and candidate.is_file():
+        dist_root = WEB_DIST.resolve()
+        candidate = (WEB_DIST / full_path).resolve()
+        if full_path and candidate.is_relative_to(dist_root) and candidate.is_file():
             return FileResponse(str(candidate))
         return FileResponse(str(WEB_DIST / "index.html"))

@@ -15,11 +15,10 @@ from __future__ import annotations
 import logging
 
 from langchain_core.messages import AIMessage, SystemMessage
-from langchain_groq import ChatGroq
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from core.config import settings
 from core.context import trim_history
+from core.llm import FallbackChatModel
 from core.state import AgentState
 from core.style import with_style
 from tools.tools import GENERAL_TOOLS
@@ -51,15 +50,12 @@ Source attribution & fallback rules:
 
 def _build_general_llm():
     all_tools = list(GENERAL_TOOLS) + list(load_mcp_tools())
-    llm = ChatGroq(
-        model=settings.groq_model,
+    llm = FallbackChatModel(
         temperature=0.3,
-        max_retries=2,
-        api_key=settings.groq_api_key,
+        tools=all_tools or None,
+        max_retries=1,
     )
-    if all_tools:
-        return llm.bind_tools(all_tools), all_tools
-    return llm, []
+    return llm, all_tools
 
 
 _llm_with_tools, _tools = _build_general_llm()

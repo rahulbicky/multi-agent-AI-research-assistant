@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -119,12 +119,16 @@ async def create_project(req: ProjectCreateRequest, workspace_id: str = Depends(
 
 
 @router.patch("/projects/{project_id}")
-async def rename_project(project_id: str, req: ProjectRenameRequest):
-    await run_in_threadpool(research_store.rename_research_project, project_id, req.name)
+async def rename_project(project_id: str, req: ProjectRenameRequest, workspace_id: str = Depends(get_workspace_id)):
+    ok = await run_in_threadpool(research_store.rename_research_project, project_id, req.name, workspace_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Project not found")
     return {"ok": True}
 
 
 @router.delete("/projects/{project_id}")
-async def delete_project(project_id: str):
-    await run_in_threadpool(research_store.delete_research_project, project_id)
+async def delete_project(project_id: str, workspace_id: str = Depends(get_workspace_id)):
+    ok = await run_in_threadpool(research_store.delete_research_project, project_id, workspace_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Project not found")
     return {"ok": True}

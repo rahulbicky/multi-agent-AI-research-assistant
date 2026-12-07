@@ -68,12 +68,13 @@ export function useChatEngine(threadId: string | null, onThread: (id: string) =>
   }, [threadId]);
 
   const runStream = React.useCallback(
-    async (iter: AsyncGenerator<any>) => {
+    async (makeIter: (signal: AbortSignal) => AsyncGenerator<any>) => {
       setStreaming(true);
       setTools([]);
       setActivitySteps([]);
       const controller = new AbortController();
       abortRef.current = controller;
+      const iter = makeIter(controller.signal);
       let assistantId = uid("a");
       setMessages((prev) => {
         // ensure an assistant placeholder exists at the end
@@ -150,7 +151,7 @@ export function useChatEngine(threadId: string | null, onThread: (id: string) =>
         onThread(id);
       }
       setMessages((prev) => [...prev, { id: uid("u"), role: "user", content: text, created_at: new Date().toISOString() }]);
-      await runStream(chatApi.stream(id, text, mode));
+      await runStream((signal) => chatApi.stream(id, text, mode, signal));
     },
     [threadId, onThread, runStream, markCreated],
   );
@@ -163,13 +164,13 @@ export function useChatEngine(threadId: string | null, onThread: (id: string) =>
       if (copy.length && copy[copy.length - 1].role === "assistant") copy.pop();
       return copy;
     });
-    await runStream(chatApi.regenerate(threadId, mode));
+    await runStream((signal) => chatApi.regenerate(threadId, mode, signal));
   }, [threadId, runStream]);
 
   const edit = React.useCallback(
     async (userMessageIndex: number, text: string, mode: AgentMode = "auto") => {
       if (!threadId) return;
-      await runStream(chatApi.edit(threadId, userMessageIndex, text, mode));
+      await runStream((signal) => chatApi.edit(threadId, userMessageIndex, text, mode, signal));
     },
     [threadId, runStream],
   );

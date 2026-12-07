@@ -33,6 +33,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import tools_condition
 
 from agents.coding_agent import coding_node, coding_tool_node
+from agents.collaborative_agent import collaborative_node
 from agents.general_agent import general_node, general_tool_node_fn
 from agents.rag_agent import rag_node, rag_tool_node
 from agents.research_agent import (
@@ -63,16 +64,30 @@ def _research_tools_condition(state: AgentState) -> str:
     return "research_synthesis"
 
 
+MAX_TOOL_LOOPS_PER_TURN = 3
+
+
 def _agent_tools_condition(tool_node_name: str):
     """
-    Factory: returns a condition function that routes to `tool_node_name`
-    when the last message has tool calls, otherwise to END.
+    Factory: returns a bounded condition function that routes to `tool_node_name`
+    when the last message has tool calls and the per-turn tool loop limit has not
+    been exceeded, otherwise to END.
     """
     def _condition(state: AgentState) -> str:
-        from langchain_core.messages import AIMessage
-        last = state["messages"][-1] if state["messages"] else None
+        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+        msgs = state.get("messages", [])
+        last = msgs[-1] if msgs else None
         if isinstance(last, AIMessage) and getattr(last, "tool_calls", None):
-            return tool_node_name
+            # Count tool messages since the latest HumanMessage to enforce bounded execution
+            tool_count = 0
+            for m in reversed(msgs):
+                if isinstance(m, HumanMessage):
+                    break
+                if isinstance(m, ToolMessage):
+                    tool_count += 1
+            if tool_count < MAX_TOOL_LOOPS_PER_TURN:
+                return tool_node_name
+            logger.warning("Bounded execution: reached MAX_TOOL_LOOPS_PER_TURN (%d) for %s", MAX_TOOL_LOOPS_PER_TURN, tool_node_name)
         return END
     return _condition
 
@@ -108,6 +123,9 @@ def build_graph():
     graph.add_node("coding_node", coding_node)
     graph.add_node("coding_tools", coding_tool_node)
 
+    # ── Collaborative multi-agent node ────────────────────────────────────
+    graph.add_node("collaborative_node", collaborative_node)
+
     # ── Edges: START → supervisor ──────────────────────────────────────────
     graph.add_edge(START, "supervisor")
 
@@ -120,6 +138,7 @@ def build_graph():
             "research": "research_node",
             "rag": "rag_node",
             "coding": "coding_node",
+            "collaborative": "collaborative_node",
         },
     )
 
@@ -159,6 +178,9 @@ def build_graph():
         {"coding_tools": "coding_tools", END: END},
     )
     graph.add_edge("coding_tools", "coding_node")
+
+    # ── Edges: Collaborative agent ────────────────────────────────────────
+    graph.add_edge("collaborative_node", END)
 
     # ── Compile with SQLite checkpointer ──────────────────────────────────
     checkpointer = get_checkpointer()

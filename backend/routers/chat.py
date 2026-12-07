@@ -56,6 +56,7 @@ NODE_ACTIVITY_TEXT = {
     "rag_node": ("RAG", "RAG Agent retrieving documents"),
     "coding_node": ("Coding", "Coding Agent processing"),
     "general_node": ("General", "General Agent responding"),
+    "collaborative_node": ("Collaborative", "Coordinating multi-agent research"),
     "research_synthesis": ("Research", "Preparing final response"),
 }
 AGENT_LABELS = {
@@ -63,10 +64,15 @@ AGENT_LABELS = {
     "Research": "Research",
     "RAG": "Document RAG",
     "Coding": "Coding",
+    "Collaborative": "Multi-Agent",
 }
 
-# Per-thread stop flags (single-user local; in-memory is sufficient).
+# Per-(user_id, thread_id) stop flags (in-memory).
 _STOP_FLAGS: dict[str, bool] = {}
+
+
+def _stop_key(user_id: str, thread_id: str) -> str:
+    return f"{user_id}:{thread_id}"
 
 
 def _tool_label(tool_name: str) -> str:
@@ -95,7 +101,8 @@ async def _stream_turn(
 ) -> AsyncGenerator[dict, None]:
     """Yield SSE events for a single graph turn."""
     config = memory.make_config(user_id, thread_id)
-    _STOP_FLAGS[thread_id] = False
+    stop_key = _stop_key(user_id, thread_id)
+    _STOP_FLAGS[stop_key] = False
 
     web_sources: list[dict] = []
     doc_sources: dict[str, set] = {}
@@ -134,7 +141,7 @@ async def _stream_turn(
 
     try:
         async for message_chunk, metadata in iterate_in_threadpool(graph_stream):
-            if _STOP_FLAGS.get(thread_id):
+            if _STOP_FLAGS.get(stop_key):
                 break
 
             node = metadata.get("langgraph_node", "") if isinstance(metadata, dict) else ""
@@ -230,7 +237,7 @@ async def _stream_turn(
         logger.exception("Graph stream error")
         yield _sse("error", {"message": f"Something went wrong while generating a response: {exc}"})
     finally:
-        _STOP_FLAGS.pop(thread_id, None)
+        _STOP_FLAGS.pop(stop_key, None)
         try:
             graph_stream.close()
         except Exception:  # noqa: BLE001
@@ -281,9 +288,9 @@ async def edit_message(req: EditMessageRequest, user_id: str = Depends(get_user_
 
 
 @router.post("/stop")
-async def stop_generation(req: StopRequest):
-    """Signal the active stream for a thread to stop."""
-    _STOP_FLAGS[req.thread_id] = True
+async def stop_generation(req: StopRequest, user_id: str = Depends(get_user_id)):
+    """Signal the active stream for a (user, thread) to stop."""
+    _STOP_FLAGS[_stop_key(user_id, req.thread_id)] = True
     return {"stopped": True, "thread_id": req.thread_id}
 
 

@@ -15,12 +15,11 @@ from __future__ import annotations
 
 import logging
 
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
-from langchain_groq import ChatGroq
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.prebuilt import ToolNode
 
-from core.config import settings
 from core.context import trim_history
+from core.llm import FallbackChatModel
 from core.state import AgentState
 from core.style import with_style
 from tools.tools import RESEARCH_TOOLS
@@ -68,18 +67,15 @@ Guidelines:
 # LLM instances
 # ---------------------------------------------------------------------------
 
-_research_llm = ChatGroq(
-    model=settings.groq_model,
+_research_llm = FallbackChatModel(
     temperature=0.2,
-    max_retries=2,
-    api_key=settings.groq_api_key,
-).bind_tools(RESEARCH_TOOLS)
+    tools=RESEARCH_TOOLS,
+    max_retries=1,
+)
 
-_synthesis_llm = ChatGroq(
-    model=settings.groq_model,
+_synthesis_llm = FallbackChatModel(
     temperature=0.2,
-    max_retries=2,
-    api_key=settings.groq_api_key,
+    max_retries=1,
 )
 
 # ---------------------------------------------------------------------------
@@ -106,15 +102,52 @@ def research_node(state: AgentState) -> AgentState:
     return {**state, "messages": [response], "agent_name": "Research"}
 
 
+def _to_synthesis_messages(messages) -> list:
+    """
+    Convert conversation history into plain-text messages for `_synthesis_llm`.
+
+    Groq's tool-less synthesis call can fail with HTTP 400 `tool_use_failed`
+    ("Tool choice is none, but model called a tool") when raw `AIMessage(tool_calls=...)`
+    and `ToolMessage` objects remain in the prompt. Converting them locally preserves
+    all retrieved evidence while leaving `state["messages"]` untouched.
+    """
+    converted = []
+    for m in messages:
+        if isinstance(m, ToolMessage):
+            name = getattr(m, "name", None) or "tool"
+            converted.append(HumanMessage(content=f"[Search / Tool Result from {name}]\n{m.content}"))
+        elif isinstance(m, AIMessage) and getattr(m, "tool_calls", None):
+            text = (m.content or "").strip()
+            if text:
+                converted.append(AIMessage(content=text))
+        else:
+            converted.append(m)
+    return converted
+
+
 def research_synthesis_node(state: AgentState) -> AgentState:
     """
     Synthesis node — runs after tool results are in the conversation.
     Produces a final, clean answer without calling additional tools.
     """
-    messages = [SystemMessage(content=with_style(SYNTHESIS_SYSTEM_PROMPT)), *trim_history(state["messages"])]
+    trimmed = trim_history(state["messages"])
+    messages = [SystemMessage(content=with_style(SYNTHESIS_SYSTEM_PROMPT)), *_to_synthesis_messages(trimmed)]
     try:
         response = _synthesis_llm.invoke(messages)
     except Exception as exc:
+        if "tool_use_failed" in str(exc):
+            logger.warning("Retrying research synthesis after Groq tool_use_failed: %s", exc)
+            retry_msgs = [
+                *messages,
+                HumanMessage(
+                    content="Do NOT call any tools or output tool JSON. Write the final markdown answer directly using the search results above."
+                ),
+            ]
+            try:
+                response = _synthesis_llm.invoke(retry_msgs)
+                return {**state, "messages": [response], "agent_name": "Research"}
+            except Exception as retry_exc:
+                exc = retry_exc
         logger.error("Research synthesis LLM error: %s", exc)
         response = AIMessage(
             content="⚠️ I found some search results but ran into an error summarising them. Please try again."

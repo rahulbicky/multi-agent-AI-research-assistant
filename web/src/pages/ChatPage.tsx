@@ -86,13 +86,6 @@ export default function ChatPage() {
     }
   };
 
-  const onEdit = (userIndex: number, text: string) => {
-    const target = rendered.find((r) => r.userIndex === userIndex);
-    if (!target) return;
-    engine.setMessages((prev) => [...prev.slice(0, target.fullIndex), { id: uid("u"), role: "user", content: text }]);
-    void engine.edit(userIndex, text);
-  };
-
   const onExport = async (fmt: "md" | "txt") => {
     if (!threadId) return;
     try {

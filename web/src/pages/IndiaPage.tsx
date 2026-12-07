@@ -5,7 +5,6 @@ import type { FeedResponse } from "@/lib/types";
 import { useUI } from "@/store/ui";
 import { useFloatingChat } from "@/store/floatingChat";
 import { PageHeader } from "@/components/common/PageHeader";
-import { DiscoveryCard } from "@/components/discovery/DiscoveryCard";
 import { FilterPills } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

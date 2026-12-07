@@ -129,3 +129,96 @@ def test_default_cors_is_not_wildcard():
     from core.config import Settings
     s = Settings(cors_origins="http://localhost:5173,http://127.0.0.1:5173")
     assert "*" not in s.cors_origins
+
+
+def test_research_notebook_crud_ownership_export_and_ai(tmp_path, monkeypatch):
+    import core.auth as auth_mod
+    import core.config as cfg_mod
+    import core.research_store as rs
+    from backend.main import app
+    from types import SimpleNamespace
+
+    db_file = str(tmp_path / "sec_notebook.db")
+    monkeypatch.setattr(auth_mod.settings, "db_path", db_file)
+    monkeypatch.setattr(auth_mod, "_AUTH_CONN", None)
+    monkeypatch.setattr(rs.settings, "db_path", db_file)
+    monkeypatch.setattr(cfg_mod.settings, "auth_secret", "test-secret-key-32-chars-minimum")
+    monkeypatch.setattr(cfg_mod.settings, "auth_required", True)
+    monkeypatch.setattr(cfg_mod.settings, "rate_limit_rpm", 200)
+
+    client = TestClient(app)
+    tok_a = client.post("/api/auth/register", json={"username": "nb_user_a", "password": "Password123!"}).json()["access_token"]
+    tok_b = client.post("/api/auth/register", json={"username": "nb_user_b", "password": "Password123!"}).json()["access_token"]
+
+    # Create note with folder, tags, pinned, and linked source
+    r_create = client.post(
+        "/api/library/notes",
+        json={
+            "title": "GraphRAG Notes",
+            "content": "GraphRAG builds hierarchical community summaries.",
+            "folder": "Literature",
+            "tags": "rag,graph",
+            "linked_url": "https://arxiv.org/abs/2404.16130",
+            "linked_source_title": "From Local to Global",
+            "pinned": True,
+        },
+        headers={"Authorization": f"Bearer {tok_a}"},
+    )
+    assert r_create.status_code == 200
+    note_id = r_create.json()["note_id"]
+
+    # List with folder + search filter
+    r_list = client.get("/api/library/notes?folder=Literature&q=GraphRAG", headers={"Authorization": f"Bearer {tok_a}"})
+    assert len(r_list.json()["notes"]) == 1
+    assert r_list.json()["notes"][0]["pinned"] is True
+
+    # Append selected excerpt to existing note
+    r_app = client.post(
+        f"/api/library/notes/{note_id}/append",
+        json={"snippet": "Community summaries aid global sensemaking.", "source_url": "https://arxiv.org/abs/2404.16130", "source_title": "GraphRAG"},
+        headers={"Authorization": f"Bearer {tok_a}"},
+    )
+    assert r_app.status_code == 200
+
+    # Export note in .md, .pdf, and .docx
+    for fmt in ("md", "pdf", "docx"):
+        r_exp = client.get(f"/api/library/notes/{note_id}/export?fmt={fmt}", headers={"Authorization": f"Bearer {tok_a}"})
+        assert r_exp.status_code == 200
+        assert len(r_exp.content) > 20
+
+    # AI summarize & QA (mocked LLM)
+    import core.llm as llm_mod
+    monkeypatch.setattr(
+        llm_mod,
+        "FallbackChatModel",
+        lambda **kw: SimpleNamespace(invoke=lambda msgs: SimpleNamespace(content="Summary: GraphRAG builds community summaries.")),
+    )
+    r_ai = client.post(
+        f"/api/library/notes/{note_id}/ai",
+        json={"action": "summarize"},
+        headers={"Authorization": f"Bearer {tok_a}"},
+    )
+    assert r_ai.status_code == 200
+    assert "GraphRAG" in r_ai.json()["answer"]
+
+    # Cross-user ownership enforcement: User B cannot read, overwrite, append, export, or AI-query User A's note
+    assert client.post(
+        "/api/library/notes",
+        json={"note_id": note_id, "title": "Hijack", "content": "x"},
+        headers={"Authorization": f"Bearer {tok_b}"},
+    ).status_code == 404
+    assert client.post(
+        f"/api/library/notes/{note_id}/append",
+        json={"snippet": "x"},
+        headers={"Authorization": f"Bearer {tok_b}"},
+    ).status_code == 404
+    assert client.get(f"/api/library/notes/{note_id}/export?fmt=md", headers={"Authorization": f"Bearer {tok_b}"}).status_code == 404
+    assert client.post(
+        f"/api/library/notes/{note_id}/ai",
+        json={"action": "summarize"},
+        headers={"Authorization": f"Bearer {tok_b}"},
+    ).status_code == 404
+
+    if auth_mod._AUTH_CONN is not None:
+        auth_mod._AUTH_CONN.close()
+        auth_mod._AUTH_CONN = None

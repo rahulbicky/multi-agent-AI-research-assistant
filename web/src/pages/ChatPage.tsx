@@ -10,6 +10,7 @@ import { useUI } from "@/store/ui";
 import { useFloatingChat } from "@/store/floatingChat";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import { ChatInput } from "@/components/chat/ChatInput";
+import { SelectionToolbar } from "@/components/chat/SelectionToolbar";
 import { AgentBadge } from "@/components/chat/AgentBadge";
 import { Button } from "@/components/ui/button";
 import { SkeletonLines } from "@/components/ui/skeleton";
@@ -137,6 +138,7 @@ export default function ChatPage() {
       <div className="flex flex-col" style={{ height: "calc(100dvh - 7.5rem)" }}>
         {/* Scroll area */}
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pr-1">
+          <SelectionToolbar containerRef={scrollRef} sourceTitle="AI Chat Conversation" />
           {loading ? (
             <div className="mx-auto max-w-3xl space-y-4 py-6">
               <SkeletonLines count={5} />

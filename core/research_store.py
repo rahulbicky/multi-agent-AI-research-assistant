@@ -115,14 +115,17 @@ def _ensure_tables(conn: sqlite3.Connection) -> None:
             ON research_reports(workspace_id, created_at DESC);
 
         CREATE TABLE IF NOT EXISTS research_notes (
-            note_id         TEXT PRIMARY KEY,
-            workspace_id    TEXT NOT NULL DEFAULT 'default',
-            title           TEXT NOT NULL,
-            content         TEXT NOT NULL,
-            tags            TEXT DEFAULT '',
-            linked_url      TEXT DEFAULT '',
-            created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            note_id             TEXT PRIMARY KEY,
+            workspace_id        TEXT NOT NULL DEFAULT 'default',
+            title               TEXT NOT NULL,
+            content             TEXT NOT NULL,
+            tags                TEXT DEFAULT '',
+            linked_url          TEXT DEFAULT '',
+            linked_source_title TEXT DEFAULT '',
+            folder              TEXT DEFAULT 'General',
+            pinned              INTEGER DEFAULT 0,
+            created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
 
         CREATE TABLE IF NOT EXISTS research_activity (
@@ -164,6 +167,15 @@ def _ensure_tables(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    # Safe column migrations for upgraded Research Notebook fields
+    note_cols = {c[1] for c in conn.execute("PRAGMA table_info(research_notes)").fetchall()}
+    for col_name, col_def in (
+        ("linked_source_title", "TEXT DEFAULT ''"),
+        ("folder", "TEXT DEFAULT 'General'"),
+        ("pinned", "INTEGER DEFAULT 0"),
+    ):
+        if col_name not in note_cols:
+            conn.execute(f"ALTER TABLE research_notes ADD COLUMN {col_name} {col_def}")
     conn.commit()
 
 
@@ -651,43 +663,148 @@ def save_research_note(
     note_id: Optional[str] = None,
     workspace_id: str = "default",
     db_path: Optional[str] = None,
+    *,
+    linked_source_title: str = "",
+    folder: str = "General",
+    pinned: bool = False,
 ) -> str:
     nid = note_id or f"note_{uuid.uuid4().hex[:12]}"
+    clean_folder = (folder or "General").strip() or "General"
     conn = _get_conn(db_path)
     with _STORE_LOCK:
+        if note_id:
+            existing = conn.execute(
+                "SELECT workspace_id FROM research_notes WHERE note_id = ?",
+                (note_id,),
+            ).fetchone()
+            if existing and existing["workspace_id"] != workspace_id:
+                raise PermissionError("Note belongs to another workspace.")
         with conn:
             conn.execute(
                 """
-                INSERT INTO research_notes (note_id, workspace_id, title, content, tags, linked_url)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO research_notes (
+                    note_id, workspace_id, title, content, tags,
+                    linked_url, linked_source_title, folder, pinned
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(note_id) DO UPDATE SET
                     title = excluded.title,
                     content = excluded.content,
                     tags = excluded.tags,
                     linked_url = excluded.linked_url,
+                    linked_source_title = excluded.linked_source_title,
+                    folder = excluded.folder,
+                    pinned = excluded.pinned,
                     updated_at = CURRENT_TIMESTAMP
                 """,
-                (nid, workspace_id, title.strip() or "Untitled Note", content.strip(), tags.strip(), linked_url.strip()),
+                (
+                    nid,
+                    workspace_id,
+                    title.strip() or "Untitled Note",
+                    content.strip(),
+                    tags.strip(),
+                    linked_url.strip(),
+                    linked_source_title.strip(),
+                    clean_folder,
+                    1 if pinned else 0,
+                ),
             )
     log_activity(
         activity_type="research_note",
         title=title.strip() or "Untitled Note",
-        detail="Saved research note",
-        target_page="Research Library",
+        detail=f"Saved note ({clean_folder})",
+        target_page="Research Notebook",
         workspace_id=workspace_id,
         db_path=db_path,
     )
     return nid
 
 
-def list_research_notes(workspace_id: str = "default", db_path: Optional[str] = None) -> List[dict]:
+def get_research_note(
+    note_id: str,
+    workspace_id: str = "default",
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
     conn = _get_conn(db_path)
     with _STORE_LOCK:
-        rows = conn.execute(
-            "SELECT * FROM research_notes WHERE workspace_id = ? ORDER BY updated_at DESC",
-            (workspace_id,),
-        ).fetchall()
-    return [dict(r) for r in rows]
+        row = conn.execute(
+            "SELECT * FROM research_notes WHERE note_id = ? AND workspace_id = ?",
+            (note_id, workspace_id),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    item["pinned"] = bool(item.get("pinned", 0))
+    return item
+
+
+def append_to_research_note(
+    note_id: str,
+    snippet: str,
+    source_url: str = "",
+    source_title: str = "",
+    workspace_id: str = "default",
+    db_path: Optional[str] = None,
+) -> bool:
+    """Append selected content & optional citation to an existing note in the same workspace."""
+    conn = _get_conn(db_path)
+    with _STORE_LOCK:
+        row = conn.execute(
+            "SELECT content, linked_url, linked_source_title FROM research_notes WHERE note_id = ? AND workspace_id = ?",
+            (note_id, workspace_id),
+        ).fetchone()
+        if not row:
+            return False
+        existing_content = (row["content"] or "").rstrip()
+        addition = snippet.strip()
+        if source_url or source_title:
+            cite_label = source_title.strip() or source_url.strip()
+            cite_line = f"\n\n> Source: [{cite_label}]({source_url.strip()})" if source_url.strip() else f"\n\n> Source: {cite_label}"
+            addition = f"{addition}{cite_line}"
+        new_content = f"{existing_content}\n\n---\n\n{addition}" if existing_content else addition
+        new_url = row["linked_url"] or source_url.strip()
+        new_src_title = row["linked_source_title"] or source_title.strip()
+        with conn:
+            conn.execute(
+                """
+                UPDATE research_notes
+                SET content = ?, linked_url = ?, linked_source_title = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE note_id = ? AND workspace_id = ?
+                """,
+                (new_content, new_url, new_src_title, note_id, workspace_id),
+            )
+    return True
+
+
+def list_research_notes(
+    workspace_id: str = "default",
+    q: str = "",
+    folder: str = "",
+    tag: str = "",
+    db_path: Optional[str] = None,
+) -> List[dict]:
+    conn = _get_conn(db_path)
+    sql = "SELECT * FROM research_notes WHERE workspace_id = ?"
+    params: List[Any] = [workspace_id]
+    if folder and folder.lower() != "all":
+        sql += " AND LOWER(COALESCE(folder, 'General')) = ?"
+        params.append(folder.strip().lower())
+    if tag:
+        sql += " AND LOWER(COALESCE(tags, '')) LIKE ?"
+        params.append(f"%{tag.strip().lower()}%")
+    if q:
+        ql = f"%{q.strip().lower()}%"
+        sql += " AND (LOWER(title) LIKE ? OR LOWER(content) LIKE ? OR LOWER(COALESCE(tags, '')) LIKE ?)"
+        params.extend([ql, ql, ql])
+    sql += " ORDER BY COALESCE(pinned, 0) DESC, updated_at DESC"
+    with _STORE_LOCK:
+        rows = conn.execute(sql, params).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["pinned"] = bool(item.get("pinned", 0))
+        out.append(item)
+    return out
 
 
 def delete_research_note(

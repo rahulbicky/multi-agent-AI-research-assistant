@@ -8,6 +8,7 @@ import IntelligencePage from "@/pages/IntelligencePage";
 import IndiaPage from "@/pages/IndiaPage";
 import OrganizationsPage from "@/pages/OrganizationsPage";
 import LibraryPage from "@/pages/LibraryPage";
+import NotebookPage from "@/pages/NotebookPage";
 import HistoryPage from "@/pages/HistoryPage";
 import SettingsPage from "@/pages/SettingsPage";
 
@@ -24,6 +25,7 @@ export default function App() {
         <Route path="/india" element={<IndiaPage />} />
         <Route path="/organizations" element={<OrganizationsPage />} />
         <Route path="/library" element={<LibraryPage />} />
+        <Route path="/notebook" element={<NotebookPage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

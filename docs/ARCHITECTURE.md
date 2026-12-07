@@ -3,7 +3,7 @@
 ## 1. High-Level Layers
 The application separates presentation, API orchestration, agent reasoning, and persistence:
 
-1. **Frontend (`web/src/`):** React 18 + TypeScript + Vite SPA using Zustand stores (`useUI`, `useFloatingChat`), React Router (`9` pages under `AppShell`), and an `AbortController`-aware SSE streaming hook (`useChatEngine.ts`).
+1. **Frontend (`web/src/`):** React 18 + TypeScript + Vite SPA using Zustand stores (`useUI`, `useFloatingChat`), React Router (`10` pages under `AppShell`, including `/notebook` Research Notebook), a contextual `SelectionToolbar` + `SaveToNoteDialog` on AI responses, and an `AbortController`-aware SSE streaming hook (`useChatEngine.ts`).
 2. **API Layer (`backend/`):** FastAPI server (`backend/main.py`) with CORS, sliding-window rate limiting (`_rate_limit_middleware`), optional `X-Internal-Token` verification (`hmac.compare_digest`), Bearer token auth (`backend/deps.py`, `backend/routers/auth.py`), and 10 modular routers.
 3. **Agent Orchestration (`core/graph.py`, `agents/`):**
    - **Main Chat Graph:** `supervisor_node` routes trivial greetings via deterministic fast-path (`general`), single-domain queries to `general`, `research`, `rag`, or `coding`, and cross-domain queries to `collaborative_node`.

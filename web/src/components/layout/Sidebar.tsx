@@ -13,6 +13,7 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   Moon,
+  NotebookPen,
   Pencil,
   Pin,
   Search,
@@ -41,6 +42,7 @@ const NAV = [
   { to: "/india", label: "India AI Discovery", icon: Globe2 },
   { to: "/organizations", label: "Organizations", icon: Building2 },
   { to: "/library", label: "Research Library", icon: BookMarked },
+  { to: "/notebook", label: "Research Notebook", icon: NotebookPen },
   { to: "/history", label: "History", icon: History },
   { to: "/settings", label: "Settings", icon: Settings },
 ];

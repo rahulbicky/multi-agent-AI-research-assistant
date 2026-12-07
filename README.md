@@ -49,6 +49,7 @@ The **Multi-Agent AI Research Assistant** unifies a ChatGPT/Claude-style streami
 - **8-Tool Research Workspace (`/workspace`):** Deep Research (`Planner → Collector → Synthesizer → Verifier`), 18-point Paper Analysis, Paper Comparison, Research Gap Finder, Literature Review, Research Idea Generator, Methodology Analyzer, and Research Report Generator with `.md`/`.pdf`/`.docx` export.
 - **Document & Multimodal RAG:** Upload PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, code, ZIP archives, and images (Groq Vision + Tesseract OCR + metadata fallback) with 1 MiB streaming size enforcement.
 - **Research Notebook & Library (`/library`, `/history`):** Save papers, bookmarks, structured reports, Research Projects, and standalone Research Notes with workspace-scoped ownership.
+- **Research Notebook & Contextual Selection Toolbar (`/notebook`):** Dedicated sidebar-accessible Research Notebook with folders, tags, search, pinned notes, rich markdown split editor + auto-save, source/citation linking, AI note summarization & Q&A, `.md`/`.pdf`/`.docx` note export, plus a floating text-selection toolbar (`Ask Doubt`, `Explain Simply`, `Save to Notebook`, `Copy`) on AI responses.
 - **Global Floating Chat & Contextual Ask Doubt:** Persistent bottom-right assistant and per-message `Ask Doubt` / `Ask AI` drawer (`backend/routers/doubt.py`) preserving active page/item/document context via non-blocking `iterate_in_threadpool` SSE.
 - **AI Intelligence Hub, India AI & Organizations (`/intelligence`, `/india`, `/organizations`):** Live feeds from arXiv, OpenAlex, Semantic Scholar, Hugging Face, GitHub, AI RSS feeds, and IndiaAI ecosystem trackers with one-click Paper Analysis.
 - **Security & Auth:** Optional Bearer HMAC-SHA256 authentication (`/api/auth/register`, `/login`, `/me`), PBKDF2-HMAC-SHA256 password hashing, workspace ownership enforcement, sliding-window rate limiting, and non-wildcard CORS defaults.
@@ -71,7 +72,7 @@ The **Multi-Agent AI Research Assistant** unifies a ChatGPT/Claude-style streami
 ```mermaid
 flowchart TB
     subgraph Client["React + Vite Frontend (web/ :5173)"]
-        UI["Pages: Home, Chat, Workspace, Intelligence,\nIndia AI, Organizations, Library, History, Settings"]
+        UI["Pages: Home, Chat, Workspace, Intelligence,\nIndia AI, Organizations, Library, Notebook, History, Settings"]
         Overlay["FloatingChatWidget (Contextual + Ask Doubt)"]
         Store["Zustand + SSE Stream Client (AbortSignal)"]
         UI --- Overlay --> Store
@@ -185,6 +186,9 @@ Measured live using `evals/phase3_eval.py --live` on `openai/gpt-oss-20b` (with 
 | AI Intelligence Hub | India AI Discovery | Organizations |
 | :---: | :---: | :---: |
 | ![AI Intelligence Hub](docs/screenshots/ai-intelligence-hub.png) | ![India AI Discovery](docs/screenshots/india-ai-discovery.png) | ![Organizations](docs/screenshots/organizations-tracker.png) |
+
+### Research Notebook
+![Research Notebook](docs/screenshots/research-notebook.png)
 
 ### Floating Chat, Contextual Ask Doubt, Dark Mode & Mobile
 | Global Floating Chat | Contextual Ask Doubt | Dark Mode | Mobile Layout |

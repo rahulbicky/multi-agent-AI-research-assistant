@@ -8,6 +8,7 @@ import { useUI } from "@/store/ui";
 import { useFloatingChat } from "@/store/floatingChat";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Markdown } from "@/components/common/Markdown";
+import { SelectionToolbar } from "@/components/chat/SelectionToolbar";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -23,6 +24,7 @@ export default function WorkspacePage() {
   const [selected, setSelected] = React.useState<string>("");
   const [topic, setTopic] = React.useState("");
   const [secondary, setSecondary] = React.useState("");
+  const reportContainerRef = React.useRef<HTMLDivElement | null>(null);
   const [useDocs, setUseDocs] = React.useState(false);
   const [running, setRunning] = React.useState(false);
   const [result, setResult] = React.useState<{ content: string; title: string; agent: string; report_id?: string | null } | null>(null);
@@ -235,7 +237,10 @@ export default function WorkspacePage() {
                     </Button>
                   </div>
                 </div>
-                <Markdown content={result.content} className="prose-chat" />
+                <div ref={reportContainerRef}>
+                  <SelectionToolbar containerRef={reportContainerRef} sourceTitle={result.title} />
+                  <Markdown content={result.content} className="prose-chat" />
+                </div>
               </CardContent>
             </Card>
           ) : (

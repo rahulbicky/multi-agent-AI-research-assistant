@@ -81,7 +81,21 @@ class SaveNoteRequest(BaseModel):
     content: str
     tags: str = ""
     linked_url: str = ""
+    linked_source_title: str = ""
+    folder: str = "General"
+    pinned: bool = False
     note_id: str | None = None
+
+
+class AppendNoteRequest(BaseModel):
+    snippet: str
+    source_url: str = ""
+    source_title: str = ""
+
+
+class NoteAIRequest(BaseModel):
+    action: str = Field(default="summarize", pattern="^(summarize|qa)$")
+    question: str = ""
 
 
 # ── Library ──────────────────────────────────────────────────────────────────

@@ -16,6 +16,7 @@ const TITLES: Record<string, string> = {
   "/india": "India AI Discovery",
   "/organizations": "Organization Intelligence",
   "/library": "Research Library",
+  "/notebook": "Research Notebook",
   "/history": "Research History",
   "/settings": "Settings",
 };
